@@ -2,7 +2,7 @@ services:
   oni-ui:
     image: ghcr.io/language-research-technology/oni-ui:new-api
     ports:
-      - 3000:80
+      - "127.0.0.1:3000:80"
     volumes:
       - ./docker/oni-config.json:/configuration.json
 
@@ -10,7 +10,7 @@ services:
     image: postgres:18
     restart: always
     ports:
-      - 5432:5432
+      - "127.0.0.1:5432:5432"
     volumes:
       - pg-data:/var/lib/postgresql
     environment:
@@ -37,7 +37,7 @@ services:
     volumes:
       - opensearch-data:/usr/share/opensearch/data
     ports:
-      - 9200:9200
+      - "127.0.0.1:9200:9200"
     expose:
       - 9200
 
