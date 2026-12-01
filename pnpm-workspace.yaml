@@ -4,11 +4,18 @@ update:
 autoDedupe: true
 saveTypes: true
 
+lockfile:
+  includeResolutionSettings: true
+
 allowBuilds:
-  "@prisma/engines": true # downloads the schema engine used by `prisma migrate`
-  esbuild: true # validates/links the platform-specific binary
-  lefthook: true # installs the git hooks
-  prisma: false # preinstall only warns about unsupported Node versions
+  # Downloads the schema engine used by `prisma migrate`.
+  "@prisma/engines": true
+  # Validates/links the platform-specific binary.
+  esbuild: true
+  # Installs the git hooks.
+  lefthook: true
+  # Preinstall only warns about unsupported Node versions.
+  prisma: false
 
 packages:
   - website
