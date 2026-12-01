@@ -165,6 +165,7 @@ pnpm run seed
 ```
 
 This will:
+
 1. Clear existing entities from the database
 2. Load both collections and all items
 3. Create the OpenSearch index from the search field declarations

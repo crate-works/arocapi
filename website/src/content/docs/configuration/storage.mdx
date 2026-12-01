@@ -134,9 +134,7 @@ for missing objects to be 404s.
 
 Serves both halves from the head version of objects in an [OCFL](https://ocfl.io) storage root on local disk, through
 [`@ocfl/ocfl-fs`](https://www.npmjs.com/package/@ocfl/ocfl-fs) 1.0. Install it alongside arocapi (`pnpm add
-@ocfl/ocfl-fs@beta` until 1.0 is released); it is an optional peer dependency, loaded only by `arocapi/storage/ocfl`.
-`@ocfl/ocfl-fs` is licensed GPL-3.0-or-later: the licence applies to your app if you use this backend and distribute
-it.
+@ocfl/ocfl-fs`); it is an optional peer dependency, loaded only by `arocapi/storage/ocfl`.
 
 `OcflStorage` is async, because it opens the storage root at startup:
 

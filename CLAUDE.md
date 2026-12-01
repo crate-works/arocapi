@@ -11,6 +11,7 @@ arocapi is a **published npm library** (not a standalone app). It provides an RO
 - `pnpm test:ci` — run tests without starting containers (CI provides its own services)
 - `pnpm test <file>` — run a single test file, e.g. `pnpm run test src/routes/entity.test.ts`
 - `pnpm test:watch` — watch mode
+- `pnpm test:failed` — re-run only the tests that failed last run, without coverage
 - `pnpm test:coverage` — tests with HTML coverage report
 - `pnpm generate` — generate Prisma client (run after schema changes)
 - `pnpm db:migrate` — apply database migrations

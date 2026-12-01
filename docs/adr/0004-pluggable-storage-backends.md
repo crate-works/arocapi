@@ -32,8 +32,8 @@ So Metadata may be stored as a file (on disk, in S3 or in OCFL), kept in the
 database, or generated on request, and Content is stored on disk, in S3 or in
 OCFL. Entity ids are URLs with no general mapping to where their bytes live.
 
-The only maintained OCFL library for Node, `@ocfl/ocfl-fs`, is GPL-3.0 and
-maintained by LDaCA, which can fix it upstream. Its 1.0 API opens objects only
+The only maintained OCFL library for Node, `@ocfl/ocfl-fs`, is Apache-2.0
+and maintained by LDaCA, which can fix it upstream. Its 1.0 API opens objects only
 by id through a storage root, reads the storage layout from the root itself,
 and gives out no paths on disk: a file is read as a stream. LDaCA stores one
 RO-Crate per OCFL object, with the root `@id` as the object id, under a
@@ -218,11 +218,9 @@ not preclude it.
 - A presigned URL bypasses access until it expires, so the default window
   is short; a download need only start within it.
 - An S3 stream costs two round trips per GET.
-- `@ocfl/ocfl-fs` is GPL-3.0, which reaches only consumers who use the OCFL
-  backend and distribute their app; the docs say so. Each OCFL request opens
-  the object, reading and checking its whole inventory, and a request during
-  a writer's inventory swap may get a 500. Caching, if needed, goes upstream
-  first.
+- Each OCFL request opens the object, reading and checking its whole
+  inventory, and a request during a writer's inventory swap may get a 500.
+  Caching, if needed, goes upstream first.
 - Once content is open, removing its object doesn't interrupt the response.
   A read that fails part-way through, such as on a failing disk, drops the
   connection.
