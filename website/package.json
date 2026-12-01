@@ -8,19 +8,19 @@
     "preview": "astro preview"
   },
   "dependencies": {
-    "@astrojs/starlight": "^0.42.7",
+    "@astrojs/starlight": "^0.42.11",
     "arocapi": "workspace:*",
-    "astro": "^7.4.2",
-    "astro-mermaid": "^2.2.0",
-    "mermaid": "^12.2.0",
-    "starlight-links-validator": "^0.27.0"
+    "astro": "^7.4.13",
+    "astro-mermaid": "^2.2.1",
+    "mermaid": "^12.4.0",
+    "starlight-links-validator": "^0.27.1"
   },
   "devDependencies": {
-    "@aws-sdk/client-s3": "^3.1157.0",
-    "@opensearch-project/opensearch": "^3.9.0",
+    "@aws-sdk/client-s3": "^3.1181.0",
+    "@opensearch-project/opensearch": "^3.10.0",
     "@prisma/adapter-pg": "^7.10.1",
-    "@types/node": "^26.6.5",
-    "fastify": "^5.12.7",
+    "@types/node": "^26.6.11",
+    "fastify": "^5.12.8",
     "happy-dom": "^21.0.4"
   }
 }
