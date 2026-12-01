@@ -34,6 +34,7 @@
   from File (memberOf, rootCollection, contentLicenseId).
 
 Also includes:
+
 - findFirst replaced with findUnique for primary key lookups
 - Promise.all for parallel count+findMany queries
 - Simplified transformer types (removed discriminated unions)
@@ -94,6 +95,7 @@ Also includes:
   sources (filesystem, S3, etc.) rather than being stored in the database.
 
 Changes:
+
 - Remove rocrate column from Prisma schema
 - Add migration to drop the column
 - Update seed script and loadEntities to not store rocrate
@@ -103,6 +105,7 @@ Changes:
 
 The /entity/:id/rocrate endpoint continues to work using the configured
 roCrateHandler to serve RO-Crate data from external storage.
+
 - memberOf and rootCollection fields now return objects
   with {id, name} instead of string IDs. When the referenced parent entity
   doesn't exist, the field returns null.
