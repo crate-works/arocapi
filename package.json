@@ -98,6 +98,7 @@
     "lint": "prisma generate >/dev/null && concurrently -p \"[{name}]\" -n \"biome,types,knip,examples,consumer\" -c \"yellow.bold,cyan.bold,magenta.bold,green.bold,blue.bold\" \"pnpm:lint:biome\" \"pnpm:lint:types\" \"pnpm:lint:knip\" \"pnpm:lint:examples\" \"pnpm:lint:consumer\"",
     "test": "./scripts/setup-integration.sh vitest run",
     "test:ci": "vitest run",
+    "test:failed": "./scripts/setup-integration.sh vitest run --last-failed --passWithNoTests --coverage.enabled=false",
     "test:watch": "./scripts/setup-integration.sh && vitest",
     "test:ui": "./scripts/setup-integration.sh && vitest --ui",
     "test:coverage": "./scripts/setup-integration.sh vitest run --coverage",

@@ -44,6 +44,7 @@ pnpm dev               # build and serve src/index.dev.ts on http://localhost:90
 | `pnpm test`                   | Start the test containers, apply migrations and run every test     |
 | `pnpm test src/app.test.ts`   | Run one test file                                                  |
 | `pnpm test:watch`             | Run the tests in watch mode                                        |
+| `pnpm test:failed`            | Re-run only the tests that failed last time, without coverage      |
 | `pnpm test:coverage`          | Run the tests with an HTML coverage report                         |
 | `pnpm dbconsole`              | Open a psql console on the development database                    |
 | `pnpm --filter website dev`   | Run the documentation site locally                                 |
