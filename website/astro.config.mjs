@@ -24,6 +24,8 @@ export default defineConfig({
         Footer: './src/components/Footer.astro',
         SocialIcons: './src/components/SocialIcons.astro',
       },
+      // Keeps raw Mermaid source out of search excerpts.
+      pagefind: { index: { excludeSelectors: ['pre.mermaid'] } },
       plugins: [starlightLinksValidator()],
       sidebar: [
         { label: 'Introduction', items: [{ autogenerate: { directory: 'introduction' } }] },
