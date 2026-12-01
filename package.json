@@ -62,7 +62,7 @@
     "@ocfl/ocfl-fs": "^1.0.0-beta.67",
     "@opensearch-project/opensearch": "^3.9.0",
     "@prisma/client": "^7.10.0",
-    "fastify": "^5.12.7"
+    "fastify": "^5.12.8"
   },
   "files": [
     "src",
