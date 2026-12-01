@@ -130,13 +130,13 @@ describe('OcflStorage', () => {
     });
 
     it("honours the layout's extension config", async () => {
-      const root = await storageRoot('omit-scheme', {
+      const root = await storageRoot('suffix', {
         'ocfl_layout.json': JSON.stringify({ extension: '000N-path-direct-storage-layout' }),
-        'extensions/000N-path-direct-storage-layout/config.json': JSON.stringify({ omitScheme: true }),
+        'extensions/000N-path-direct-storage-layout/config.json': JSON.stringify({ suffix: '/object' }),
       });
       await cp(
         join(pathDirect, 'https_example.com/storage/item/__object__'),
-        join(root, 'example.com/storage/item/__object__'),
+        join(root, 'https_example.com/storage/item/object'),
         { recursive: true },
       );
       const served = await serving(await OcflStorage({ root }));
