@@ -31,8 +31,8 @@ documents you index.
 | -------- | -------------------------- | --------------------------- | ---------------------------------------------------------- |
 | `type`   | `text`, `keyword`, `labelled`, `date`, `number`, `boolean`, `geo` | none, required | How values are stored and matched. See [Labelled fields](#labelled-fields). |
 | `label`  | string                     | none                        | Published wherever the field is, for clients to show.      |
-| `weight` | integer, 1 to 4            | `1`                         | `text` only: how much a basic-search match in it counts.   |
-| `basic`  | boolean                    | `true` for `text`, otherwise `false` | Searched by a basic query. `text` and `keyword` only. |
+| `weight` | integer, 1 to 4            | `1`                         | `text` and `labelled` only: how much a basic-search match in it counts. |
+| `basic`  | boolean                    | `true` for `text`, otherwise `false` | Searched by a basic query. `text`, `keyword` and `labelled` only. |
 | `advanced` | boolean                  | `false`                     | Searchable by name in an [advanced query](/reference/search-queries/). Not on `geo`. |
 | `filter` | boolean                    | `false`                     | Usable as a key in the request's `filters`.                |
 | `facet`  | boolean                    | `false`                     | Counted in the response's `facets`; implies `filter`. Not on `number`. See [Facet value limits](#facet-value-limits). |
@@ -197,7 +197,6 @@ await backend.index([
   limits](#facet-value-limits) apply as for any `string` facet.
 - While entities disagree on a value's label, such as during a reindex after a rename, the Facet value shows the label
   most of the matching entities give it, ties going to the first in code point order.
-- For now a labelled field can't take the `advanced` or `basic` role; either throws.
 
 A labelled field with `sort: true` sorts by label, in code point order, with the usual tie-break by `id` and entities
 without the field last. A client sorts by collection name with the same field name it filters and facets on. As for any
@@ -208,6 +207,28 @@ subfield), filtering and sorting with nested queries and sorts, and counting ent
 field changes the mapping, so `createIndex()` throws on an existing index: build a new index and index your entities
 into it. `PostgresBackend` keeps the pairs in the search document's JSON and needs nothing but indexing the entities
 again.
+
+### Advanced and basic search
+
+```ts
+const fields = {
+  title: { type: 'text', weight: 4 },
+  inLanguage: { type: 'labelled', label: 'Language', advanced: true, basic: true, weight: 2 },
+} as const;
+```
+
+- With `advanced`, `inLanguage: English` matches an entity whose label has all the words, such as "Australian
+  English", or whose value is exactly `English`. Quoting the term matches the label's phrase instead of its words; the
+  value matches exactly, quoted or not. A term with a `:`, such as a pasted IRI, needs quotes for the query parser:
+  `inLanguage: "https://glottolog.org/resource/languoid/id/stan1293"`. An entity matching both ways matches once, and
+  `NOT` excludes either.
+- A labelled field is in basic search only with `basic: true`. Basic search then finds its label's words, counting a
+  match at the field's `weight`, but never its value.
+
+`OpenSearchBackend` matches the label's words on the `label.text` subfield. Basic search puts each labelled field's
+`nested` query beside the `multi_match` over the other fields, scoring an entity by its best field, as `best_fields`
+does. `PostgresBackend` indexes only the label's words, never the value, under the field's name for advanced queries
+and at its weight for basic search; an exact value match uses the `values` index.
 
 ## Facet value limits
 

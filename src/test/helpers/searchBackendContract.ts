@@ -930,6 +930,91 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
       });
     });
 
+    describe('labelled search', () => {
+      const searchFields = {
+        title: { type: 'text', weight: 4 },
+        inLanguage: { type: 'labelled', advanced: true, basic: true, weight: 1 },
+        licence: { type: 'labelled', advanced: true },
+      } satisfies FieldDeclarations;
+
+      const searchDocs: SearchDocument<typeof searchFields>[] = [
+        { id: id(1), title: 'alpha', inLanguage: { value: 'http://lang/eng', label: 'Australian English' } },
+        {
+          id: id(2),
+          title: 'bravo',
+          inLanguage: [
+            { value: 'http://lang/fra', label: 'French' },
+            { value: 'English', label: 'Anglais' },
+          ],
+        },
+        { id: id(3), title: 'charlie', inLanguage: { value: 'http://lang/x', label: 'English Australian' } },
+        { id: id(4), title: 'Kriol stories' },
+        { id: id(5), title: 'echo', inLanguage: { value: 'tjukurpa', label: 'Kriol' } },
+        { id: id(6), title: 'foxtrot', licence: { value: 'cc-by', label: 'Creative Commons' } },
+      ];
+
+      const loadSearch = async (fieldsToDeclare: FieldDeclarations = searchFields) => {
+        const backend = harness.create(fieldsToDeclare);
+        await harness.prepare(backend);
+        await createTestEntities(searchDocs.map((doc) => ({ id: doc.id, name: doc.id })));
+        await backend.index(searchDocs);
+        app = await buildTestApp({ search: backend });
+      };
+
+      const advanced = async (query: string) => (await ids({ searchType: 'advanced', query })).sort();
+
+      it('publishes labelled advanced fields', async () => {
+        await loadSearch();
+
+        const response = await app.inject({ method: 'GET', url: '/capabilities' });
+
+        expect(response.json().search.searchTypes).toEqual({
+          basic: {},
+          advanced: { fields: { inLanguage: {}, licence: {} } },
+        });
+      });
+
+      it.each([
+        ['label words, or a value exactly', 'inLanguage:English', [1, 2, 3]],
+        ['all the label words', 'inLanguage: Australian English', [1, 3]],
+        ['a quoted term as a phrase only', 'inLanguage:"Australian English"', [1]],
+        ['a whole value exactly', 'inLanguage:"http://lang/fra"', [2]],
+        ['a value, not part of it', 'inLanguage:lang', []],
+        ['label words of a field not in basic search', 'licence:commons', [6]],
+        ['the negation of the whole match', 'NOT inLanguage:English', [4, 5, 6]],
+      ])('matches %s in an advanced query', async (_case, query, expected) => {
+        await loadSearch();
+
+        expect(await advanced(query)).toEqual(expected.map(id));
+      });
+
+      it('finds label words in basic search, ranked by weight below a higher-weighted text match', async () => {
+        await loadSearch();
+
+        expect(await ids({ query: 'Kriol' })).toEqual([id(4), id(5)]);
+      });
+
+      it.each([
+        ['a value', 'tjukurpa'],
+        ['the label of a field without basic: true', 'Commons'],
+      ])("doesn't find %s in basic search", async (_case, query) => {
+        await loadSearch();
+
+        expect(await ids({ query })).toEqual([]);
+      });
+
+      it('matches an id and label words when only labelled fields are in basic search', async () => {
+        await loadSearch({
+          title: { type: 'text', basic: false },
+          inLanguage: { type: 'labelled', basic: true },
+          licence: { type: 'labelled' },
+        });
+
+        expect(await ids({ query: id(6) })).toEqual([id(6)]);
+        expect(await ids({ query: 'Kriol' })).toEqual([id(5)]);
+      });
+    });
+
     describe('facet value limits', () => {
       const limitFields = {
         tags: { type: 'keyword', facet: true },

@@ -21,7 +21,7 @@ import { checkSearchVisibility } from '../visibility.js';
 import { advancedQueryFor } from './advanced.js';
 import { labelledBuckets, valueBuckets, yearBuckets } from './facets.js';
 import { boundingBoxCondition, geohash, geohashGrid } from './geo.js';
-import { sortKey, TEXT_SEARCH_CONFIG } from './values.js';
+import { sortKey, TEXT_SEARCH_CONFIG, textPath } from './values.js';
 import { visibilityCondition } from './visibility.js';
 
 /**
@@ -55,11 +55,14 @@ export const PostgresBackend = <const Fields extends FieldDeclarations>({
     facetSize: facetSizeCapability(facetSize),
   };
   const { basic, facets } = resolveFields(fields);
-  const textFields = Object.keys(fields).filter((name) => fields[name].type === 'text');
+  const textFields = Object.entries(fields)
+    .filter(([, { type, advanced }]) => type === 'text' || (type === 'labelled' && advanced))
+    .map(([name]) => name);
+  const fieldText = (path: Sql | string) =>
+    sql`to_tsvector(${TEXT_SEARCH_CONFIG}, jsonb_path_query_array(docs."values", ${path}::jsonpath))`;
 
   const basicVectors = basic.map(
-    ({ name, weight }) =>
-      sql`coalesce(setweight(to_tsvector(${TEXT_SEARCH_CONFIG}, docs."values" -> ${name}), ${WEIGHT_LABELS[weight - 1]}::"char"), '')`,
+    ({ name, weight }) => sql`setweight(${fieldText(textPath(fields, name))}, ${WEIGHT_LABELS[weight - 1]}::"char")`,
   );
   const basicVector = basicVectors.length > 0 ? join(basicVectors, ' || ') : sql`''::tsvector`;
 
@@ -69,7 +72,8 @@ export const PostgresBackend = <const Fields extends FieldDeclarations>({
       '''' || replace(replace(field || '.' || lexeme, '\\', '\\\\'), '''', '''''') || ''':' || array_to_string(positions, ','),
       ' '
     ), '')::tsvector
-    FROM unnest(${textFields}::text[]) AS field, unnest(to_tsvector(${TEXT_SEARCH_CONFIG}, docs."values" -> field))
+    FROM unnest(${textFields}::text[], ${textFields.map((name) => textPath(fields, name))}::text[]) AS text(field, path),
+      unnest(${fieldText(sql`path`)})
   )`;
 
   const facetBuckets = ({ facetSizes }: SearchRequest) =>

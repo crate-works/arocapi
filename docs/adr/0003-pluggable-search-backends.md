@@ -76,13 +76,16 @@ itself honestly.
 
 - The reference backends take a `fields` option: a map of field name to
   `{ type, label?, …roles }`. Types are `text`, `keyword`, `labelled`,
-  `date`, `number`, `boolean` and `geo`; roles are `basic`, `advanced`, `filter`, `facet` and
-  `sort`. `facet` is `true` or absent, and implies `filter`; a declaration
-  with a facet size throws.
+  `date`, `number`, `boolean` and `geo`; roles are `basic`, `advanced`,
+  `filter`, `facet` and `sort`. `facet` is `true` or absent, and implies
+  `filter`; a declaration with a facet size throws.
 - Every `text` field is in basic search unless `basic: false`, with a
-  `weight` of 1–4 (default 1). The other roles are opt-in, so no field is
-  searchable in an advanced query unless declared. A field with no role is
-  stored only for the search visibility filter and is never published.
+  `weight` of 1–4 (default 1). A `labelled` field takes a `weight` too, and
+  joins basic search on its label's words only with `basic: true`; in an
+  advanced query it matches its label's words or its exact value. The other
+  roles are opt-in, so no field is searchable in an advanced query unless
+  declared. A field with no role is stored only for the search visibility
+  filter and is never published.
 - The filter, facet and sort key is always the field name. Exact forms such
   as `.keyword` are private to the backend.
 - The contract's `capabilities` is shaped like `/capabilities` (`filters`,

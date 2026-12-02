@@ -119,7 +119,8 @@ export const OpenSearchBackend = <const Fields extends FieldDeclarations>({
   };
   const { basic, facets, geoField } = resolveFields(fields);
 
-  const basicFields = basic.map(({ name, weight }) => `${name}^${weight}`);
+  const basicFields = basic.filter(({ type }) => type !== 'labelled').map(({ name, weight }) => `${name}^${weight}`);
+  const labelledBasic = basic.filter(({ type }) => type === 'labelled');
   const highlight: Search_RequestBody['highlight'] = {
     fields: Object.fromEntries(
       Object.entries(fields)
@@ -141,24 +142,41 @@ export const OpenSearchBackend = <const Fields extends FieldDeclarations>({
     const idMatch: QueryContainer = {
       constant_score: { filter: { term: { id: request.query } }, boost: ID_MATCH_SCORE },
     };
-    if (basicFields.length === 0) {
+    // multi_match can't reach into nested labelled fields, so each is its own query, taking the best as best_fields does
+    const fieldMatches: QueryContainer[] = [
+      ...(basicFields.length > 0
+        ? [
+            {
+              multi_match: {
+                query: request.query,
+                fields: basicFields,
+                type: 'best_fields' as const,
+                fuzziness: 'AUTO',
+                zero_terms_query: 'all' as const,
+              },
+            },
+          ]
+        : []),
+      ...labelledBasic.map(({ name, weight }) => ({
+        nested: {
+          path: name,
+          query: {
+            match: {
+              [`${name}.label.text`]: { query: request.query, fuzziness: 'AUTO', zero_terms_query: 'all' as const },
+            },
+          },
+          score_mode: 'max' as const,
+          boost: weight,
+        },
+      })),
+    ];
+    if (fieldMatches.length === 0) {
       return idMatch;
     }
 
     return {
       bool: {
-        should: [
-          idMatch,
-          {
-            multi_match: {
-              query: request.query,
-              fields: basicFields,
-              type: 'best_fields',
-              fuzziness: 'AUTO',
-              zero_terms_query: 'all',
-            },
-          },
-        ],
+        should: [idMatch, { dis_max: { queries: fieldMatches } }],
         minimum_should_match: 1,
       },
     };

@@ -5,9 +5,9 @@ export type FieldType = 'text' | 'keyword' | 'labelled' | 'date' | 'number' | 'b
 export type FieldDeclaration = {
   type: FieldType;
   label?: string;
-  /** Text fields only: 1–4, default 1 */
+  /** Text and labelled fields only: 1–4, default 1 */
   weight?: number;
-  /** Default true for text fields */
+  /** Default true for text fields, false for others */
   basic?: boolean;
   advanced?: boolean;
   filter?: boolean;
@@ -42,17 +42,11 @@ const checkDeclaration = (name: string, declaration: FieldDeclaration) => {
       return `is a geo field, which can't have the ${role} role`;
     }
   }
-  if (type === 'labelled') {
-    const role = (['advanced', 'basic'] as const).find((r) => declaration[r]);
-    if (role) {
-      return `is a labelled field, which can't have the ${role} role yet`;
-    }
-  }
   if (name === 'relevance' && declaration.sort) {
     return "can't be a sort field, as relevance is always a sort";
   }
-  if (weight !== undefined && (type !== 'text' || !isPositiveInteger(weight) || weight > 4)) {
-    return 'has a bad weight: only a text field has one, from 1 to 4';
+  if (weight !== undefined && ((type !== 'text' && type !== 'labelled') || !isPositiveInteger(weight) || weight > 4)) {
+    return 'has a bad weight: only a text or labelled field has one, from 1 to 4';
   }
   if (facet !== undefined && typeof facet !== 'boolean') {
     return facet !== null && typeof facet === 'object'
@@ -62,7 +56,7 @@ const checkDeclaration = (name: string, declaration: FieldDeclaration) => {
   if (facet && type === 'number') {
     return "is a number field, which can't be a facet";
   }
-  if (declaration.basic && type !== 'text' && type !== 'keyword') {
+  if (declaration.basic && !['text', 'keyword', 'labelled'].includes(type)) {
     return `is a ${type} field, which can't be in basic search`;
   }
 

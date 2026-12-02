@@ -91,10 +91,20 @@ describe('labelled fields', () => {
     expect(capabilities.facets).toEqual({ inLanguage: {} });
   });
 
-  it.each(['advanced', 'basic'] as const)('rejects the %s role, for now', (role) => {
-    expect(() => capabilitiesFromFields({ licence: { type: 'labelled', facet: true, [role]: true } })).toThrow(
-      `"licence"`,
-    );
+  it('publishes a labelled advanced field and accepts one in basic search with a weight', () => {
+    const capabilities = capabilitiesFromFields({
+      inLanguage: { type: 'labelled', label: 'Language', advanced: true },
+      licence: { type: 'labelled', basic: true, weight: 3 },
+    });
+
+    expect(capabilities.searchTypes).toEqual({
+      basic: {},
+      advanced: { fields: { inLanguage: { label: 'Language' } } },
+    });
+  });
+
+  it.each(['keyword', 'date', 'number', 'boolean'] as const)('rejects a weight on a %s field', (type) => {
+    expect(() => capabilitiesFromFields({ code: { type, weight: 2 } })).toThrow('"code"');
   });
 });
 

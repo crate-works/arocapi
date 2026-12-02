@@ -3,8 +3,12 @@ import { matchedDateSpan } from '../advanced.js';
 import type { AdvancedQuery } from '../backend.js';
 import type { FieldDeclarations } from '../fields.js';
 
+const textMatch = (field: string, value: string, phrase: boolean): QueryContainer =>
+  phrase ? { match_phrase: { [field]: value } } : { match: { [field]: { query: value, operator: 'and' } } };
+
 /**
  * Translate an advanced query tree to OpenSearch DSL: text matches all words or the phrase, other types match exactly
+ * A labelled field matches either way: its label's words, or its whole value exactly
  */
 export const advancedQueryFor = (query: AdvancedQuery, fields: FieldDeclarations): QueryContainer => {
   switch (query.type) {
@@ -24,11 +28,25 @@ export const advancedQueryFor = (query: AdvancedQuery, fields: FieldDeclarations
 
         return { range: { [field]: { gte: first.toISOString(), lte: last.toISOString() } } };
       }
+      if (type === 'labelled') {
+        return {
+          nested: {
+            path: field,
+            query: {
+              bool: {
+                should: [textMatch(`${field}.label.text`, value, phrase), { term: { [`${field}.value`]: value } }],
+                minimum_should_match: 1,
+              },
+            },
+            score_mode: 'max',
+          },
+        };
+      }
       if (type !== 'text') {
         return { term: { [field]: value } };
       }
 
-      return phrase ? { match_phrase: { [field]: value } } : { match: { [field]: { query: value, operator: 'and' } } };
+      return textMatch(field, value, phrase);
     }
     default:
       return { match_all: {} };
