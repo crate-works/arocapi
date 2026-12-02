@@ -21,6 +21,7 @@ export type FieldDeclarations = Record<string, FieldDeclaration>;
 const FIELD_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const RESERVED: readonly string[] = ['id', 'AND', 'OR', 'NOT'];
 const FIELD_TYPES: readonly string[] = ['text', 'keyword', 'labelled', 'date', 'number', 'boolean', 'geo'];
+const STRING_TYPES: readonly FieldType[] = ['text', 'keyword', 'labelled'];
 
 export const isPositiveInteger = (value: unknown) => Number.isInteger(value) && (value as number) > 0;
 
@@ -56,7 +57,7 @@ const checkDeclaration = (name: string, declaration: FieldDeclaration) => {
   if (facet && type === 'number') {
     return "is a number field, which can't be a facet";
   }
-  if (declaration.basic && !['text', 'keyword', 'labelled'].includes(type)) {
+  if (declaration.basic && !STRING_TYPES.includes(type)) {
     return `is a ${type} field, which can't be in basic search`;
   }
 
@@ -85,7 +86,10 @@ const validateFields = (fields: FieldDeclarations) => {
 };
 
 const filterType = (type: FieldType) =>
-  type === 'text' || type === 'keyword' || type === 'labelled' ? 'string' : (type as 'date' | 'number' | 'boolean');
+  STRING_TYPES.includes(type) ? 'string' : (type as 'date' | 'number' | 'boolean');
+
+/** The scalar type a field's values compare as: a labelled field's `value` is a keyword */
+export const comparedType = (type: FieldType) => (type === 'labelled' ? 'keyword' : type);
 
 /**
  * Derive a search backend's `/capabilities`-shaped capabilities from its field declarations

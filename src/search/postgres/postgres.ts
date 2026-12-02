@@ -78,7 +78,7 @@ export const PostgresBackend = <const Fields extends FieldDeclarations>({
 
   const facetBuckets = ({ facetSizes }: SearchRequest) =>
     facets.map(({ name, type }) => {
-      const size = facetFetchSize(facetSizes, name);
+      const size = facetFetchSize(facetSizes, name) ?? null;
       const buckets =
         type === 'date'
           ? yearBuckets(name)
