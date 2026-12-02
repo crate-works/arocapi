@@ -63,13 +63,16 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
     const load = async (
       fieldsToDeclare: FieldDeclarations,
       docsToIndex: SearchDocument[],
-      options?: Parameters<typeof harness.create>[1],
+      { where, ...options }: { where?: unknown } & Parameters<typeof harness.create>[1] = {},
     ) => {
       const backend = harness.create(fieldsToDeclare, options);
       await harness.prepare(backend);
       await createTestEntities(docsToIndex.map((doc) => ({ id: doc.id, name: String(doc.name ?? doc.id) })));
       await backend.index(docsToIndex);
-      app = await buildTestApp({ search: backend });
+      app = await buildTestApp({
+        search: backend,
+        ...(where !== undefined && { searchVisibilityFilter: () => where as SearchVisibilityWhere }),
+      });
     };
 
     const search = async (payload: object) => {
@@ -228,21 +231,14 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
       // An id whose words both backends parse the same way, so another entity can match them
       const target = 'urn:example:kangaroo';
 
-      const loadIds = async (fieldsToDeclare: FieldDeclarations, where: unknown = {}) => {
-        const idDocs = [
-          { id: target, name: 'alpha', tags: 'a' },
-          { id: id(2), name: `${target} ${target} ${target}`, tags: 'b' },
-          { id: id(3), name: 'charlie', tags: 'a' },
-        ];
-        const backend = harness.create(fieldsToDeclare);
-        await harness.prepare(backend);
-        await createTestEntities(idDocs.map((doc) => ({ id: doc.id, name: doc.name })));
-        await backend.index(idDocs);
-        app = await buildTestApp({ search: backend, searchVisibilityFilter: () => where as SearchVisibilityWhere });
-      };
+      const idDocs = [
+        { id: target, name: 'alpha', tags: 'a' },
+        { id: id(2), name: `${target} ${target} ${target}`, tags: 'b' },
+        { id: id(3), name: 'charlie', tags: 'a' },
+      ];
 
       it('ranks the entity whose id is the query first, ahead of entities matching its words', async () => {
-        await loadIds({ name: { type: 'text', weight: 4 }, tags: { type: 'keyword', facet: true } });
+        await load({ name: { type: 'text', weight: 4 }, tags: { type: 'keyword', facet: true } }, idDocs);
 
         const body = await search({ query: target });
 
@@ -255,7 +251,7 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
       });
 
       it('matches an id when no field is in basic search', async () => {
-        await loadIds({ name: { type: 'text', basic: false }, tags: { type: 'keyword' } });
+        await load({ name: { type: 'text', basic: false }, tags: { type: 'keyword' } }, idDocs);
 
         const body = await search({ query: target });
 
@@ -264,12 +260,9 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
       });
 
       it("doesn't match a hidden entity's id", async () => {
-        await loadIds(
-          { name: { type: 'text', basic: false }, tags: { type: 'keyword', facet: true } },
-          {
-            id: { not: target },
-          },
-        );
+        await load({ name: { type: 'text', basic: false }, tags: { type: 'keyword', facet: true } }, idDocs, {
+          where: { id: { not: target } },
+        });
 
         const body = await search({ query: target });
 
@@ -589,14 +582,6 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
         { id: id(4), tags: ['c'], pages: 20, created: '2020-01-01T10:00:00+10:00' },
       ];
 
-      const loadVisible = async (where: unknown) => {
-        const backend = harness.create(visibilityFields);
-        await harness.prepare(backend);
-        await createTestEntities(visibilityDocs.map((doc) => ({ id: doc.id, name: doc.id })));
-        await backend.index(visibilityDocs);
-        app = await buildTestApp({ search: backend, searchVisibilityFilter: () => where as SearchVisibilityWhere });
-      };
-
       it.each<[string, SearchVisibilityWhere<typeof visibilityFields>, number[]]>([
         ['everything for {}', {}, [1, 2, 3, 4]],
         ['a bare value as equals', { draft: true }, [1]],
@@ -629,7 +614,7 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
         ['NOT, matching none of its filters', { NOT: [{ draft: true }, { pages: 20 }] }, [2, 3]],
         ['undefined as no condition', { draft: undefined, pages: { gte: undefined, lt: 10 } }, [2]],
       ])('applies %s to hits and total', async (_case, where, expected) => {
-        await loadVisible(where);
+        await load(visibilityFields, visibilityDocs, { where });
 
         const body = await search({ query: '' });
 
@@ -638,7 +623,7 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
       });
 
       it('counts facets over visible entities only', async () => {
-        await loadVisible({ draft: { not: true } });
+        await load(visibilityFields, visibilityDocs, { where: { draft: { not: true } } });
 
         const { facets } = await search({ query: '' });
 
@@ -666,7 +651,7 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
         ['a nested filter that is a class instance', { AND: [new URL('https://example.org')] }, 'AND[0]'],
         ['a field condition that is a Map', { draft: new Map([['not', true]]) }, 'draft'],
       ])('answers a filter with %s with a 500, logging the field', async (_case, where, field) => {
-        await loadVisible(where);
+        await load(visibilityFields, visibilityDocs, { where });
         const logError = vi.spyOn(app.log, 'error');
 
         const response = await app.inject({ method: 'POST', url: '/search', payload: { query: '' } });
@@ -771,16 +756,8 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
         { id: id(9), licence: { value: 'closed', label: 'Closed' } },
       ];
 
-      const loadLabelled = async (where: SearchVisibilityWhere<typeof labelledFields> = {}) => {
-        const backend = harness.create(labelledFields, { facetSize: { default: 10, max: 10 } });
-        await harness.prepare(backend);
-        await createTestEntities(labelledDocs.map((doc) => ({ id: doc.id, name: doc.id })));
-        await backend.index(labelledDocs);
-        app = await buildTestApp({ search: backend, searchVisibilityFilter: () => where as SearchVisibilityWhere });
-      };
-
       it('publishes labelled fields as string filters', async () => {
-        await loadLabelled();
+        await load(labelledFields, labelledDocs);
 
         const response = await app.inject({ method: 'GET', url: '/capabilities' });
 
@@ -801,7 +778,7 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
         ['a value in an array', { inLanguage: ['nys'] }, [1]],
         ['a field that is only a filter', { licence: ['closed'] }, [9]],
       ])('filters by %s', async (_filter, filters, expected) => {
-        await loadLabelled();
+        await load(labelledFields, labelledDocs);
 
         const body = await search({ query: '', filters });
 
@@ -810,7 +787,7 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
       });
 
       it('gives Facet values with the most common label, counting entities, ordered by count then name', async () => {
-        await loadLabelled();
+        await load(labelledFields, labelledDocs);
 
         const { facets } = await search({ query: '' });
 
@@ -829,7 +806,7 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
       });
 
       it('counts Facet values over the filtered hits', async () => {
-        await loadLabelled();
+        await load(labelledFields, labelledDocs);
 
         const { facets } = await search({ query: '', filters: { collection: ['c3'] } });
 
@@ -837,7 +814,7 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
       });
 
       it('limits labelled Facet values to the facet size, listing the incomplete ones', async () => {
-        await loadLabelled();
+        await load(labelledFields, labelledDocs);
 
         const body = await search({ query: '', facetSize: { collection: 2, inLanguage: 2 } });
 
@@ -855,7 +832,7 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
         ['notIn on values', { collection: { notIn: ['c1', 'c3', 'c4'] } }, [3, 9]],
         ['null to entities missing the field', { collection: null }, [9]],
       ])('applies a search visibility filter with %s', async (_case, where, expected) => {
-        await loadLabelled(where);
+        await load(labelledFields, labelledDocs, { where });
 
         const body = await search({ query: '' });
 
@@ -864,7 +841,7 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
       });
 
       it('counts labelled Facet values over visible entities only', async () => {
-        await loadLabelled({ collection: { notIn: ['c3'] } });
+        await load(labelledFields, labelledDocs, { where: { collection: { notIn: ['c3'] } } });
 
         const { facets } = await search({ query: '' });
 
@@ -876,7 +853,7 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
       });
 
       it('answers a search visibility filter with a labelled value object with a 500, naming the field', async () => {
-        await loadLabelled({ collection: { in: [{ value: 'c1' }] } } as unknown as SearchVisibilityWhere);
+        await load(labelledFields, labelledDocs, { where: { collection: { in: [{ value: 'c1' }] } } });
         const logError = vi.spyOn(app.log, 'error');
 
         const response = await app.inject({ method: 'POST', url: '/search', payload: { query: '' } });
@@ -953,18 +930,10 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
         { id: id(6), title: 'foxtrot', licence: { value: 'cc-by', label: 'Creative Commons' } },
       ];
 
-      const loadSearch = async (fieldsToDeclare: FieldDeclarations = searchFields) => {
-        const backend = harness.create(fieldsToDeclare);
-        await harness.prepare(backend);
-        await createTestEntities(searchDocs.map((doc) => ({ id: doc.id, name: doc.id })));
-        await backend.index(searchDocs);
-        app = await buildTestApp({ search: backend });
-      };
-
       const advanced = async (query: string) => (await ids({ searchType: 'advanced', query })).sort();
 
       it('publishes labelled advanced fields', async () => {
-        await loadSearch();
+        await load(searchFields, searchDocs);
 
         const response = await app.inject({ method: 'GET', url: '/capabilities' });
 
@@ -983,13 +952,13 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
         ['label words of a field not in basic search', 'licence:commons', [6]],
         ['the negation of the whole match', 'NOT inLanguage:English', [4, 5, 6]],
       ])('matches %s in an advanced query', async (_case, query, expected) => {
-        await loadSearch();
+        await load(searchFields, searchDocs);
 
         expect(await advanced(query)).toEqual(expected.map(id));
       });
 
       it('finds label words in basic search, ranked by weight below a higher-weighted text match', async () => {
-        await loadSearch();
+        await load(searchFields, searchDocs);
 
         expect(await ids({ query: 'Kriol' })).toEqual([id(4), id(5)]);
       });
@@ -998,17 +967,20 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
         ['a value', 'tjukurpa'],
         ['the label of a field without basic: true', 'Commons'],
       ])("doesn't find %s in basic search", async (_case, query) => {
-        await loadSearch();
+        await load(searchFields, searchDocs);
 
         expect(await ids({ query })).toEqual([]);
       });
 
       it('matches an id and label words when only labelled fields are in basic search', async () => {
-        await loadSearch({
-          title: { type: 'text', basic: false },
-          inLanguage: { type: 'labelled', basic: true },
-          licence: { type: 'labelled' },
-        });
+        await load(
+          {
+            title: { type: 'text', basic: false },
+            inLanguage: { type: 'labelled', basic: true },
+            licence: { type: 'labelled' },
+          },
+          searchDocs,
+        );
 
         expect(await ids({ query: id(6) })).toEqual([id(6)]);
         expect(await ids({ query: 'Kriol' })).toEqual([id(5)]);
