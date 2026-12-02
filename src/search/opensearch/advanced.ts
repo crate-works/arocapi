@@ -2,6 +2,7 @@ import type { QueryContainer } from '@opensearch-project/opensearch/api/_types/_
 import { matchedDateSpan } from '../advanced.js';
 import type { AdvancedQuery } from '../backend.js';
 import type { FieldDeclarations } from '../fields.js';
+import { exactField, nestedFor, textField } from './paths.js';
 
 const textMatch = (field: string, value: string, phrase: boolean): QueryContainer =>
   phrase ? { match_phrase: { [field]: value } } : { match: { [field]: { query: value, operator: 'and' } } };
@@ -28,25 +29,17 @@ export const advancedQueryFor = (query: AdvancedQuery, fields: FieldDeclarations
 
         return { range: { [field]: { gte: first.toISOString(), lte: last.toISOString() } } };
       }
-      if (type === 'labelled') {
-        return {
-          nested: {
-            path: field,
-            query: {
-              bool: {
-                should: [textMatch(`${field}.label.text`, value, phrase), { term: { [`${field}.value`]: value } }],
-                minimum_should_match: 1,
-              },
-            },
-            score_mode: 'max',
-          },
-        };
+      if (type === 'text') {
+        return textMatch(textField(fields, field), value, phrase);
       }
-      if (type !== 'text') {
-        return { term: { [field]: value } };
+      const term: QueryContainer = { term: { [exactField(fields, field)]: value } };
+      if (type !== 'labelled') {
+        return term;
       }
 
-      return textMatch(field, value, phrase);
+      return nestedFor(fields, field, {
+        bool: { should: [textMatch(textField(fields, field), value, phrase), term], minimum_should_match: 1 },
+      });
     }
     default:
       return { match_all: {} };

@@ -29,7 +29,8 @@ import {
 import { filtersCondition } from '../requestFilters.js';
 import { checkSearchVisibility } from '../visibility.js';
 import { advancedQueryFor } from './advanced.js';
-import { exactField, visibilityQuery } from './visibility.js';
+import { exactField, nestedFor, sortOn, textField } from './paths.js';
+import { visibilityQuery } from './visibility.js';
 
 export type OpenSearchBackendOptions<Fields extends FieldDeclarations> = {
   client: Client;
@@ -157,18 +158,18 @@ export const OpenSearchBackend = <const Fields extends FieldDeclarations>({
             },
           ]
         : []),
-      ...labelledBasic.map(({ name, weight }) => ({
-        nested: {
-          path: name,
-          query: {
-            match: {
-              [`${name}.label.text`]: { query: request.query, fuzziness: 'AUTO', zero_terms_query: 'all' as const },
+      ...labelledBasic.map(({ name, weight }) =>
+        nestedFor(fields, name, {
+          match: {
+            [textField(fields, name)]: {
+              query: request.query,
+              fuzziness: 'AUTO',
+              zero_terms_query: 'all',
+              boost: weight,
             },
           },
-          score_mode: 'max' as const,
-          boost: weight,
-        },
-      })),
+        }),
+      ),
     ];
     if (fieldMatches.length === 0) {
       return idMatch;
@@ -183,11 +184,7 @@ export const OpenSearchBackend = <const Fields extends FieldDeclarations>({
   };
 
   const sortFor = ({ sort, order }: SearchRequest): Search_RequestBody['sort'] => [
-    sort === 'relevance'
-      ? { _score: { order: 'desc' } }
-      : fields[sort].type === 'labelled'
-        ? { [`${sort}.label`]: { order, missing: '_last', nested: { path: sort } } }
-        : { [exactField(fields, sort)]: { order, missing: '_last' } },
+    sort === 'relevance' ? { _score: { order: 'desc' } } : sortOn(fields, sort, order),
     { id: { order: 'asc' } },
   ];
 
