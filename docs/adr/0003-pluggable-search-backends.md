@@ -56,6 +56,11 @@ itself honestly.
   keys, undeclared sorts and ranges on string or boolean filters with a 400
   `VALIDATION_ERROR`, splits filters into exact terms or ranges, converts date
   bounds to UTC instants and handles paging.
+- When the backend declares `facetSize`, arocapi validates the request's
+  `facetSize` against it (400 for an undeclared or non-`string` facet, or a
+  size outside 1 to `max`), resolves each `string` facet's size into
+  `facetSizes`, and always sends `incompleteFacets`. Backends never apply
+  defaults. `limit: 0` is valid: no hits, but the total and facets.
 - The backend searches and returns ordered hit ids with the spec's
   `searchExtra`, an exact `total`, and spec-shaped `facets` and `geohashGrid`.
   It applies the request's `visibility` to the hits, the total and the facets
@@ -70,20 +75,29 @@ itself honestly.
 ### Field declarations
 
 - The reference backends take a `fields` option: a map of field name to
-  `{ type, label?, …roles }`. Types are `text`, `keyword`, `date`, `number`,
-  `boolean` and `geo`; roles are `basic`, `advanced`, `filter`, `facet` and
-  `sort`. `facet` implies `filter`.
+  `{ type, label?, …roles }`. Types are `text`, `keyword`, `labelled`,
+  `date`, `number`, `boolean` and `geo`; roles are `basic`, `advanced`,
+  `filter`, `facet` and `sort`. `facet` is `true` or absent, and implies
+  `filter`; a declaration with a facet size throws.
 - Every `text` field is in basic search unless `basic: false`, with a
-  `weight` of 1–4 (default 1). The other roles are opt-in, so no field is
-  searchable in an advanced query unless declared. A field with no role is
-  stored only for the search visibility filter and is never published.
+  `weight` of 1–4 (default 1). A `labelled` field takes a `weight` too, and
+  joins basic search on its label's words only with `basic: true`; in an
+  advanced query it matches its label's words or its exact value. The other
+  roles are opt-in, so no field is searchable in an advanced query unless
+  declared. A field with no role is stored only for the search visibility
+  filter and is never published.
 - The filter, facet and sort key is always the field name. Exact forms such
   as `.keyword` are private to the backend.
 - The contract's `capabilities` is shaped like `/capabilities` (`filters`,
   `facets`, `sorts`, `searchTypes`, `geo`), and arocapi validates requests
   from it alone. The exported `capabilitiesFromFields(fields)` derives it, and
-  a custom backend may write it directly. Weights, facet sizes and text vs
-  keyword stay out of the contract.
+  a custom backend may write it directly. Weights and text vs keyword stay
+  out of the contract. Facet value limits are in it, as the optional
+  `facetSize: { default, max }` for `string` facets; absent, every facet
+  returns every Facet value. Facet sizes are a backend option, not a field
+  declaration: one limit per backend, which clients raise per request. The
+  reference backends always declare it, `{ default: 20, max: 1000 }` unless
+  configured, so no request can ask for an unbounded facet.
 - `basic` search is required of every backend; `advanced` and `geo` are
   optional. At most one `geo` field is allowed, holding a single
   `{ lat, lng }`.
@@ -91,6 +105,13 @@ itself honestly.
   offset is UTC. A `date` facet has one bucket per UTC year, named `"YYYY"`.
   Other facet buckets are named by the value as a string and ordered by
   count, then name. Every declared facet is present in every response.
+- A `labelled` field's values are `{ value, label }`. It is a `string`
+  filter; filters and the search visibility filter match `value`. Its Facet
+  values are `{ name: value, label, count }`, counting entities, with the
+  label most matching entities give the value (ties to the first in code
+  point order), so `FacetBucket` has an optional `label`. A labelled sort
+  field holds one pair and sorts by `label`. OpenSearch stores it `nested`;
+  Postgres keeps the pairs in the search document's JSON.
 - Field names match `^[A-Za-z_][A-Za-z0-9_]*$`; `id` is reserved and
   `relevance` can't be a sort field. The factories throw on a bad declaration.
 
@@ -134,7 +155,9 @@ searchVisibilityFilter: async ({ request }) => {
 ### Queries
 
 - A basic query is a raw string each backend interprets in its own way
-  (OpenSearch `multi_match`, Postgres `websearch_to_tsquery`).
+  (OpenSearch `multi_match`, Postgres `websearch_to_tsquery`). The reference
+  backends also match a query equal to an entity's `id` exactly, ranked first
+  by relevance, within the search visibility filter. There's no option.
 - arocapi parses advanced queries into a tree and passes the tree to the
   backend; nothing is passed through raw. The grammar is the spec's
   `field: value` with `AND`/`OR` and brackets, plus quoted phrases, unary
@@ -169,6 +192,12 @@ searchVisibilityFilter: async ({ request }) => {
   the exported `createIndex()`, which errors on an existing index whose
   mapping differs. It takes an `indexName` option, defaulting to `entities`,
   and a `refresh` option for its bulk writes, defaulting to `false`.
+- `OpenSearchBackend` takes `indexSettings`, OpenSearch's own index settings,
+  passed unchanged when `createIndex()` creates the index and otherwise
+  ignored, except that `createIndex()` throws on an existing index whose
+  `max_result_window` is smaller than the declared `maxResultWindow`.
+  arocapi checks only that `max_result_window` is a positive integer;
+  OpenSearch's errors reach the consumer.
 - The Postgres backend's search table, `EntitySearch`, ships in the shared
   `prisma/models` with a relation to `Entity` that cascades on delete. It
   holds the values as JSON, a weighted tsvector over the basic fields and
@@ -192,6 +221,10 @@ searchVisibilityFilter: async ({ request }) => {
   `search.searchTypes` (with the fields an advanced query may name),
   `search.geo` and `search.sorts` to `/capabilities`. `relevance` is always
   available and means best match first, stable for an empty query.
+- `maxResultWindow` is an optional capability: the largest `offset + limit`
+  a backend serves. The route rejects a request past it with a 400 before
+  calling the backend. `OpenSearchBackend` declares it from `max_result_window`
+  in its `indexSettings`, default 10,000; `PostgresBackend` declares none.
 
 ## Consequences
 

@@ -7,7 +7,7 @@ describe('capabilitiesFromFields', () => {
       name: { type: 'text', label: 'Title', advanced: true, sort: true },
       description: { type: 'text', advanced: true },
       inLanguage: { type: 'keyword', label: 'Language', facet: true },
-      mediaType: { type: 'keyword', facet: { size: 100 } },
+      mediaType: { type: 'keyword', facet: true },
       originatedOn: { type: 'date', label: 'Date', filter: true, sort: true },
       pages: { type: 'number', filter: true },
       hasContent: { type: 'boolean', facet: true },
@@ -68,5 +68,50 @@ describe('capabilitiesFromFields', () => {
     expect(capabilitiesFromFields({ name: { type: 'text', filter: true } }).filters).toEqual({
       name: { type: 'string' },
     });
+  });
+
+  it.each([null, 'yes', 1])('rejects the facet %j as not a boolean', (facet) => {
+    expect(() => capabilitiesFromFields({ code: { type: 'keyword', facet: facet as unknown as boolean } })).toThrow(
+      `"code" has a bad facet ${JSON.stringify(facet)}`,
+    );
+  });
+});
+
+describe('labelled fields', () => {
+  it('publishes a labelled filter and facet as a string filter', () => {
+    const capabilities = capabilitiesFromFields({
+      licence: { type: 'labelled', label: 'Licence', filter: true },
+      inLanguage: { type: 'labelled', facet: true },
+    });
+
+    expect(capabilities.filters).toEqual({
+      licence: { type: 'string', label: 'Licence' },
+      inLanguage: { type: 'string' },
+    });
+    expect(capabilities.facets).toEqual({ inLanguage: {} });
+  });
+
+  it('publishes a labelled advanced field and accepts one in basic search with a weight', () => {
+    const capabilities = capabilitiesFromFields({
+      inLanguage: { type: 'labelled', label: 'Language', advanced: true },
+      licence: { type: 'labelled', basic: true, weight: 3 },
+    });
+
+    expect(capabilities.searchTypes).toEqual({
+      basic: {},
+      advanced: { fields: { inLanguage: { label: 'Language' } } },
+    });
+  });
+
+  it.each(['keyword', 'date', 'number', 'boolean'] as const)('rejects a weight on a %s field', (type) => {
+    expect(() => capabilitiesFromFields({ code: { type, weight: 2 } })).toThrow('"code"');
+  });
+});
+
+describe('labelled sort', () => {
+  it('publishes a labelled sort field in sorts', () => {
+    expect(
+      capabilitiesFromFields({ collection: { type: 'labelled', facet: true, sort: true, label: 'Collection' } }).sorts,
+    ).toEqual({ collection: { label: 'Collection' } });
   });
 });

@@ -31,20 +31,26 @@ What `GET /capabilities` publishes as `search`, and the only thing arocapi valid
 type BackendSearchCapability = {
   filters: Record<string, { type: 'string' | 'date' | 'number' | 'boolean'; label?: string }>;
   facets: Record<string, { label?: string }>;
+  facetSize?: { default: number; max: number }; // absent: every facet returns every Facet value
   sorts: Record<string, { label?: string }>;
   searchTypes: { basic: {}; advanced?: { fields: Record<string, { label?: string }> } };
   geo: { supported: boolean };
+  maxResultWindow?: number;
 };
 ```
 
 `capabilitiesFromFields(fields)` derives it from [field declarations](/configuration/search/#fields), publishing only
 fields with a role. You can also write it directly. `relevance` is always a sort and isn't listed.
 
+`maxResultWindow` is the largest `offset + limit` the backend serves. Declare it if the backend can't page past some
+point; leave it out for no limit. `capabilitiesFromFields` never sets it. `OpenSearchBackend` declares it from its
+`indexSettings`, and `PostgresBackend` declares none.
+
 ## `search(request, context)`
 
 arocapi validates and normalises the request first, so the backend only ever receives a valid one. An undeclared
-filter key, sort or search type, a bad range, and geo parameters when `geo.supported` is false are a 400 before the
-backend is called. `SearchRequest` has:
+filter key, sort or search type, a bad range, geo parameters when `geo.supported` is false, and `offset + limit` past
+`maxResultWindow` are a 400 before the backend is called. `SearchRequest` has:
 
 | Field              | Type                                          | Purpose                                                          |
 | ------------------ | --------------------------------------------- | ---------------------------------------------------------------- |
@@ -54,7 +60,8 @@ backend is called. `SearchRequest` has:
 | `filters.ranges`   | `Record<string, { gte?, lte? }[]>`             | Inclusive range filters on `date` and `number` filters: any range within a field, every field. Date bounds are `Date`s (UTC instants), number bounds numbers. Exact values on these filters arrive here too, as ranges. |
 | `boundingBox`      | `{ topRight, bottomLeft }`, optional          | Only when `geo.supported`. `bottomLeft.lng` above `topRight.lng` crosses the antimeridian. |
 | `geohashPrecision` | integer, optional                             | Only when `geo.supported`, and always with `boundingBox`.        |
-| `limit`, `offset`  | integers                                      | The page.                                                        |
+| `facetSizes`       | `Record<string, number>`, optional            | Only when you declare `facetSize`: every `string` facet's size, the request's or else `facetSize.default`. Return at most that many Facet values. |
+| `limit`, `offset`  | integers                                      | The page. `limit` may be 0: return no hits, but the total and facets. |
 | `sort`, `order`    | a declared sort or `relevance`; `asc` or `desc` | `relevance` is best match first, stable across pages for an empty query. |
 | `visibility`       | `SearchVisibilityWhere`, the [search visibility filter](/configuration/visibility/#searchvisibilityfilter)'s result | Already resolved, so the backend never calls consumer code. Unchecked: see below. |
 
@@ -97,14 +104,18 @@ and returns a `SearchResult`:
 type SearchResult = {
   total: number; // exact
   hits: { id: string; searchExtra?: { score?: number; highlight?: Record<string, string[]> } }[]; // ordered
-  facets?: Record<string, { name: string; count: number }[]>;
+  facets?: Record<string, { name: string; label?: string; count: number }[]>;
+  incompleteFacets?: string[];
   geohashGrid?: Record<string, number>;
 };
 ```
 
-Facet buckets are named by the value as a string and ordered by count, then name. A `date` facet has one bucket per
-UTC year with matches, named `"YYYY"` and ordered by year. `geohashGrid` counts the hits in the box per geohash at
-`geohashPrecision`. arocapi then:
+Facet values are named by the value as a string and ordered by count, then name. A Facet value may carry a `label`
+for clients to show; filters still match `name`. A `date` facet has one Facet value per UTC year with matches, named
+`"YYYY"` and ordered by year. When you declare `facetSize`, list in `incompleteFacets` the `string` facets that have
+more Facet values than their size in `facetSizes`; arocapi always sends it then, `[]` when you leave it out, and drops
+it when you don't declare `facetSize`. `geohashGrid` counts the hits in the box per geohash at `geohashPrecision`.
+arocapi then:
 
 - loads each hit's Record from the database under `entityVisibilityFilter`, dropping (and logging) any it can't load;
 - attaches `access`, runs the entity transformers and passes `searchExtra` through, dropping `highlight` from a hit

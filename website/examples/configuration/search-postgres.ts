@@ -8,11 +8,11 @@ const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: proc
 const fields = {
   name: { type: 'text', weight: 3, sort: true, label: 'Name' },
   description: { type: 'text' },
-  inLanguage: { type: 'keyword', facet: { size: 500 }, label: 'Language' },
+  inLanguage: { type: 'keyword', facet: true, label: 'Language' },
   draft: { type: 'boolean' },
 } satisfies FieldDeclarations;
 
-export const search = PostgresBackend({ prisma, fields });
+export const search = PostgresBackend({ prisma, fields, facetSize: { default: 20, max: 500 } });
 
 // The search document commits, or rolls back, with its entity
 await prisma.$transaction(async (tx) => {

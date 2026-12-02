@@ -1,5 +1,13 @@
 import { join, type Sql, sqltag as sql } from '@prisma/client/runtime/client';
-import { SearchQueryError, type SearchRequest, type SearchResult } from '../backend.js';
+import {
+  type BackendSearchCapability,
+  type FacetBucket,
+  type FacetSize,
+  SearchQueryError,
+  type SearchRequest,
+  type SearchResult,
+} from '../backend.js';
+import { facetFetchSize, facetSizeCapability, limitFacets } from '../facetSize.js';
 import {
   capabilitiesFromFields,
   type FieldDeclarations,
@@ -11,9 +19,9 @@ import {
 import { filtersCondition } from '../requestFilters.js';
 import { checkSearchVisibility } from '../visibility.js';
 import { advancedQueryFor } from './advanced.js';
-import { valueBuckets, yearBuckets } from './facets.js';
+import { labelledBuckets, valueBuckets, yearBuckets } from './facets.js';
 import { boundingBoxCondition, geohash, geohashGrid } from './geo.js';
-import { TEXT_SEARCH_CONFIG, typed } from './values.js';
+import { sortKey, TEXT_SEARCH_CONFIG, textPath } from './values.js';
 import { visibilityCondition } from './visibility.js';
 
 /**
@@ -28,6 +36,8 @@ export type PostgresClient = {
 export type PostgresBackendOptions<Fields extends FieldDeclarations> = {
   prisma: PostgresClient;
   fields: Fields;
+  /** Facet value limit for `string` facets. Default: the built-in facet size */
+  facetSize?: FacetSize;
 };
 
 const WEIGHT_LABELS = ['D', 'C', 'B', 'A'];
@@ -38,14 +48,21 @@ const WEIGHT_LABELS = ['D', 'C', 'B', 'A'];
 export const PostgresBackend = <const Fields extends FieldDeclarations>({
   prisma,
   fields,
+  facetSize,
 }: PostgresBackendOptions<Fields>) => {
-  const capabilities = capabilitiesFromFields(fields);
+  const capabilities: BackendSearchCapability = {
+    ...capabilitiesFromFields(fields),
+    facetSize: facetSizeCapability(facetSize),
+  };
   const { basic, facets } = resolveFields(fields);
-  const textFields = Object.keys(fields).filter((name) => fields[name].type === 'text');
+  const textFields = Object.entries(fields)
+    .filter(([, { type, advanced }]) => type === 'text' || (type === 'labelled' && advanced))
+    .map(([name]) => name);
+  const fieldText = (path: Sql | string) =>
+    sql`to_tsvector(${TEXT_SEARCH_CONFIG}, jsonb_path_query_array(docs."values", ${path}::jsonpath))`;
 
   const basicVectors = basic.map(
-    ({ name, weight }) =>
-      sql`coalesce(setweight(to_tsvector(${TEXT_SEARCH_CONFIG}, docs."values" -> ${name}), ${WEIGHT_LABELS[weight - 1]}::"char"), '')`,
+    ({ name, weight }) => sql`setweight(${fieldText(textPath(fields, name))}, ${WEIGHT_LABELS[weight - 1]}::"char")`,
   );
   const basicVector = basicVectors.length > 0 ? join(basicVectors, ' || ') : sql`''::tsvector`;
 
@@ -55,13 +72,22 @@ export const PostgresBackend = <const Fields extends FieldDeclarations>({
       '''' || replace(replace(field || '.' || lexeme, '\\', '\\\\'), '''', '''''') || ''':' || array_to_string(positions, ','),
       ' '
     ), '')::tsvector
-    FROM unnest(${textFields}::text[]) AS field, unnest(to_tsvector(${TEXT_SEARCH_CONFIG}, docs."values" -> field))
+    FROM unnest(${textFields}::text[], ${textFields.map((name) => textPath(fields, name))}::text[]) AS text(field, path),
+      unnest(${fieldText(sql`path`)})
   )`;
 
-  const facetBuckets = facets.map(
-    ({ name, type, size }) =>
-      sql`jsonb_build_object(${name}::text, ${type === 'date' ? yearBuckets(name) : valueBuckets(name, size)})`,
-  );
+  const facetBuckets = ({ facetSizes }: SearchRequest) =>
+    facets.map(({ name, type }) => {
+      const size = facetFetchSize(facetSizes, name) ?? null;
+      const buckets =
+        type === 'date'
+          ? yearBuckets(name)
+          : type === 'labelled'
+            ? labelledBuckets(name, size)
+            : valueBuckets(name, size);
+
+      return sql`jsonb_build_object(${name}::text, ${buckets})`;
+    });
 
   const queryFor = (request: SearchRequest) => {
     if (request.searchType === 'advanced') {
@@ -72,10 +98,12 @@ export const PostgresBackend = <const Fields extends FieldDeclarations>({
     }
     const tsquery = sql`websearch_to_tsquery(${TEXT_SEARCH_CONFIG}, ${request.query}::text)`;
 
+    const isId = sql`search.id = ${request.query}::text`;
+
     // A query with no words left after parsing, such as `*`, matches everything
     return {
-      condition: sql`(numnode(${tsquery}) = 0 OR search.basic @@ ${tsquery})`,
-      rank: sql`ts_rank(search.basic, ${tsquery})`,
+      condition: sql`(${isId} OR numnode(${tsquery}) = 0 OR search.basic @@ ${tsquery})`,
+      rank: sql`CASE WHEN ${isId} THEN 'Infinity'::float4 ELSE ts_rank(search.basic, ${tsquery}) END`,
     };
   };
 
@@ -95,12 +123,11 @@ export const PostgresBackend = <const Fields extends FieldDeclarations>({
       const [key, direction] =
         sort === 'relevance'
           ? [rank, sql`DESC`]
-          : [
-              typed(fields[sort].type, sql`search."values" ->> ${sort}::text`),
-              order === 'asc' ? sql`ASC NULLS LAST` : sql`DESC NULLS LAST`,
-            ];
+          : [sortKey(fields, sort), order === 'asc' ? sql`ASC NULLS LAST` : sql`DESC NULLS LAST`];
       const [result] = await asQueryErrors(
-        prisma.$queryRaw<(Pick<SearchResult, 'total' | 'facets' | 'geohashGrid'> & { hits: string[] })[]>(sql`
+        prisma.$queryRaw<
+          (Pick<SearchResult, 'total' | 'geohashGrid'> & { hits: string[]; facets: Record<string, FacetBucket[]> })[]
+        >(sql`
         WITH matched AS (
           SELECT search.id, search."values", search.geohash, ${key} AS key
           FROM entity_search AS search
@@ -117,7 +144,7 @@ export const PostgresBackend = <const Fields extends FieldDeclarations>({
               LIMIT ${request.limit}::int OFFSET ${request.offset}::int
             ) AS page
           ) AS hits,
-          ${join([sql`'{}'::jsonb`, ...facetBuckets], ' || ')} AS facets,
+          ${join([sql`'{}'::jsonb`, ...facetBuckets(request)], ' || ')} AS facets,
           ${geohashPrecision === undefined ? sql`NULL` : geohashGrid(geohashPrecision)} AS "geohashGrid"
       `),
       );
@@ -125,7 +152,7 @@ export const PostgresBackend = <const Fields extends FieldDeclarations>({
       return {
         total: result.total,
         hits: result.hits.map((id) => ({ id })),
-        facets: result.facets,
+        ...limitFacets(result.facets, request.facetSizes),
         ...(result.geohashGrid && { geohashGrid: result.geohashGrid }),
       };
     },

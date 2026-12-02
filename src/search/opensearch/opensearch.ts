@@ -2,20 +2,27 @@ import { isDeepStrictEqual } from 'node:util';
 import type { Client } from '@opensearch-project/opensearch';
 import type { SortOrder } from '@opensearch-project/opensearch/api/_types/_common.js';
 import type { QueryContainer } from '@opensearch-project/opensearch/api/_types/_common.query_dsl.js';
+import type { IndexSettings } from '@opensearch-project/opensearch/api/_types/indices._common.js';
 import type { Search_RequestBody, Search_Response } from '@opensearch-project/opensearch/api/index.js';
 import {
+  type BackendSearchCapability,
   type BoundingBox,
   type FacetBucket,
+  type FacetSize,
   GEOHASH_GRID_CELLS,
   SearchQueryError,
   type SearchRequest,
   type SearchResult,
 } from '../backend.js';
+import { facetFetchSize, facetSizeCapability, limitFacets } from '../facetSize.js';
 import {
   capabilitiesFromFields,
   type FieldDeclaration,
   type FieldDeclarations,
+  type FieldType,
   isBasic,
+  isPositiveInteger,
+  MAX_EXACT_LENGTH,
   resolveFields,
   type SearchDocument,
   storeDocuments,
@@ -23,6 +30,7 @@ import {
 import { filtersCondition } from '../requestFilters.js';
 import { checkSearchVisibility } from '../visibility.js';
 import { advancedQueryFor } from './advanced.js';
+import { exactField, nestedFor, sortOn, textField } from './paths.js';
 import { visibilityQuery } from './visibility.js';
 
 export type OpenSearchBackendOptions<Fields extends FieldDeclarations> = {
@@ -30,12 +38,15 @@ export type OpenSearchBackendOptions<Fields extends FieldDeclarations> = {
   fields: Fields;
   /** Default `entities` */
   indexName?: string;
+  /** OpenSearch's own index settings, passed unchanged as `settings` when `createIndex()` creates the index */
+  indexSettings?: IndexSettings;
   /** Passed to each bulk `index` and `remove`. Default `false` */
   refresh?: boolean | 'wait_for';
+  /** Facet value limit for `string` facets. Default: the built-in facet size */
+  facetSize?: FacetSize;
 };
 
-// A keyword term is limited to 32766 bytes, up to 4 per character
-const EXACT_FORM = { exact: { type: 'keyword', ignore_above: 8191 } };
+const EXACT_FORM = { exact: { type: 'keyword', ignore_above: MAX_EXACT_LENGTH } };
 
 const mappingFor = (declaration: FieldDeclaration) => {
   const { type } = declaration;
@@ -46,14 +57,44 @@ const mappingFor = (declaration: FieldDeclaration) => {
       return { type: 'double' };
     case 'geo':
       return { type: 'geo_point' };
+    case 'labelled':
+      return {
+        type: 'nested',
+        properties: { value: EXACT_FORM.exact, label: { ...EXACT_FORM.exact, fields: { text: { type: 'text' } } } },
+      };
     default:
       return { type };
   }
 };
 
+const DEFAULT_MAX_RESULT_WINDOW = 10_000;
+
+const maxResultWindowOf = (indexSettings: IndexSettings | undefined) => {
+  const setting =
+    indexSettings?.max_result_window ??
+    indexSettings?.['index.max_result_window'] ??
+    indexSettings?.index?.max_result_window ??
+    DEFAULT_MAX_RESULT_WINDOW;
+  const maxResultWindow = Number(setting);
+  if (!isPositiveInteger(maxResultWindow)) {
+    throw new Error(`indexSettings has a max_result_window of ${JSON.stringify(setting)}, not a positive integer`);
+  }
+
+  return maxResultWindow;
+};
+
 const FACET_ORDER: Record<string, SortOrder>[] = [{ _count: 'desc' }, { _key: 'asc' }];
 
+// Far above any BM25 score, so an exact id match ranks first, yet within a float's range
+const ID_MATCH_SCORE = 1e30;
+
 type TermsBucket = { key: string | number; key_as_string?: string; doc_count: number };
+
+// A labelled facet counts entities, not the nested pairs, through a reverse_nested sub-aggregation
+const ENTITY_COUNT_AGG = { entities: { reverse_nested: {} } };
+const ENTITY_ORDER: Record<string, SortOrder>[] = [{ entities: 'desc' }, { _key: 'asc' }];
+
+type LabelledBucket = TermsBucket & { entities: { doc_count: number }; label: { buckets: TermsBucket[] } };
 
 // Not a valid field name, so it can't collide with a facet
 const GEOHASH_GRID = 'geohash-grid';
@@ -75,13 +116,20 @@ export const OpenSearchBackend = <const Fields extends FieldDeclarations>({
   client,
   fields,
   indexName = 'entities',
+  indexSettings,
   refresh = false,
+  facetSize,
 }: OpenSearchBackendOptions<Fields>) => {
-  const capabilities = capabilitiesFromFields(fields);
+  const maxResultWindow = maxResultWindowOf(indexSettings);
+  const capabilities: BackendSearchCapability = {
+    ...capabilitiesFromFields(fields),
+    facetSize: facetSizeCapability(facetSize),
+    maxResultWindow,
+  };
   const { basic, facets, geoField } = resolveFields(fields);
 
-  const exactField = (name: string) => (fields[name]?.type === 'text' ? `${name}.exact` : name);
-  const basicFields = basic.map(({ name, weight }) => `${name}^${weight}`);
+  const basicFields = basic.filter(({ type }) => type !== 'labelled').map(({ name, weight }) => `${name}^${weight}`);
+  const labelledBasic = basic.filter(({ type }) => type === 'labelled');
   const highlight: Search_RequestBody['highlight'] = {
     fields: Object.fromEntries(
       Object.entries(fields)
@@ -100,49 +148,109 @@ export const OpenSearchBackend = <const Fields extends FieldDeclarations>({
     if (request.query.trim() === '') {
       return { match_all: {} };
     }
-    if (basicFields.length === 0) {
-      return { match_none: {} };
+    const idMatch: QueryContainer = {
+      constant_score: { filter: { term: { id: request.query } }, boost: ID_MATCH_SCORE },
+    };
+    // multi_match can't reach into nested labelled fields, so each is its own query, taking the best as best_fields does
+    const fieldMatches: QueryContainer[] = [
+      ...(basicFields.length > 0
+        ? [
+            {
+              multi_match: {
+                query: request.query,
+                fields: basicFields,
+                type: 'best_fields' as const,
+                fuzziness: 'AUTO',
+                zero_terms_query: 'all' as const,
+              },
+            },
+          ]
+        : []),
+      ...labelledBasic.map(({ name, weight }) =>
+        nestedFor(fields, name, {
+          match: {
+            [textField(fields, name)]: {
+              query: request.query,
+              fuzziness: 'AUTO',
+              zero_terms_query: 'all',
+              boost: weight,
+            },
+          },
+        }),
+      ),
+    ];
+    if (fieldMatches.length === 0) {
+      return idMatch;
     }
 
     return {
-      multi_match: {
-        query: request.query,
-        fields: basicFields,
-        type: 'best_fields',
-        fuzziness: 'AUTO',
-        zero_terms_query: 'all',
+      bool: {
+        should: [idMatch, { dis_max: { queries: fieldMatches } }],
+        minimum_should_match: 1,
       },
     };
   };
 
   const sortFor = ({ sort, order }: SearchRequest): Search_RequestBody['sort'] => [
-    sort === 'relevance' ? { _score: { order: 'desc' } } : { [exactField(sort)]: { order, missing: '_last' } },
+    sort === 'relevance' ? { _score: { order: 'desc' } } : sortOn(fields, sort, order),
     { id: { order: 'asc' } },
   ];
 
-  const aggregations: Search_RequestBody['aggs'] = Object.fromEntries(
-    facets.map(({ name, type, size }) => [
-      name,
-      type === 'date'
-        ? {
-            date_histogram: {
-              field: name,
-              calendar_interval: 'year',
-              format: 'yyyy',
-              time_zone: 'UTC',
-              min_doc_count: 1,
-              order: { _key: 'asc' },
-            },
-          }
-        : {
-            terms: {
-              field: exactField(name),
-              size,
-              order: FACET_ORDER,
+  const aggregationFor = (name: string, type: FieldType, { facetSizes }: SearchRequest) => {
+    const size = facetFetchSize(facetSizes, name);
+    switch (type) {
+      case 'date':
+        return {
+          date_histogram: {
+            field: name,
+            calendar_interval: 'year',
+            format: 'yyyy',
+            time_zone: 'UTC',
+            min_doc_count: 1,
+            order: { _key: 'asc' },
+          },
+        };
+      case 'labelled':
+        return {
+          nested: { path: name },
+          aggs: {
+            values: {
+              terms: { field: exactField(fields, name), size, order: ENTITY_ORDER },
+              aggs: {
+                ...ENTITY_COUNT_AGG,
+                label: { terms: { field: `${name}.label`, size: 1, order: ENTITY_ORDER }, aggs: ENTITY_COUNT_AGG },
+              },
             },
           },
-    ]),
-  );
+        };
+      case 'boolean':
+        return { terms: { field: name, size: 2, order: FACET_ORDER } };
+      default:
+        return { terms: { field: exactField(fields, name), size, order: FACET_ORDER } };
+    }
+  };
+
+  const aggregationsFor = (request: SearchRequest): Search_RequestBody['aggs'] =>
+    Object.fromEntries(
+      facets.map(({ name, type }) => [name, aggregationFor(name, type, request)]),
+    ) as Search_RequestBody['aggs'];
+
+  const bucketsOf = (type: FieldType, aggregation: unknown): FacetBucket[] => {
+    if (type === 'labelled') {
+      return (aggregation as { values: { buckets: LabelledBucket[] } }).values.buckets.map(
+        ({ key, entities, label }) => ({
+          name: String(key),
+          label: String(label.buckets[0].key),
+          count: entities.doc_count,
+        }),
+      );
+    }
+
+    return (aggregation as { buckets: TermsBucket[] }).buckets.map(({ key, key_as_string, doc_count }) => ({
+      name: key_as_string ?? String(key),
+      count: doc_count,
+    }));
+  };
 
   const properties: Record<string, object> = {
     id: { type: 'keyword' },
@@ -170,9 +278,9 @@ export const OpenSearchBackend = <const Fields extends FieldDeclarations>({
     search: async (request: SearchRequest): Promise<SearchResult> => {
       const { boundingBox, geohashPrecision } = request;
       const filter: QueryContainer[] = [
-        visibilityQuery(filtersCondition(request.filters), exactField),
+        visibilityQuery(filtersCondition(request.filters), fields),
         ...(geoField && boundingBox ? [{ geo_bounding_box: { [geoField]: geoBox(boundingBox) } }] : []),
-        visibilityQuery(checkSearchVisibility(fields, request.visibility), exactField),
+        visibilityQuery(checkSearchVisibility(fields, request.visibility), fields),
       ];
       const geohashGrid: Search_RequestBody['aggs'] =
         geoField && geohashPrecision !== undefined
@@ -189,7 +297,7 @@ export const OpenSearchBackend = <const Fields extends FieldDeclarations>({
           index: indexName,
           body: {
             query: { bool: { must: [queryFor(request)], filter } },
-            aggs: { ...aggregations, ...geohashGrid },
+            aggs: { ...aggregationsFor(request), ...geohashGrid },
             highlight,
             sort: sortFor(request),
             from: request.offset,
@@ -219,16 +327,9 @@ export const OpenSearchBackend = <const Fields extends FieldDeclarations>({
 
           return { id: _id as string, ...(Object.keys(searchExtra).length > 0 && { searchExtra }) };
         }),
-        facets: Object.fromEntries(
-          facets.map(({ name }) => [
-            name,
-            (buckets[name] as { buckets: TermsBucket[] }).buckets.map(
-              ({ key, key_as_string, doc_count }): FacetBucket => ({
-                name: key_as_string ?? String(key),
-                count: doc_count,
-              }),
-            ),
-          ]),
+        ...limitFacets(
+          Object.fromEntries(facets.map(({ name, type }) => [name, bucketsOf(type, buckets[name])])),
+          request.facetSizes,
         ),
         ...(GEOHASH_GRID in buckets && {
           geohashGrid: Object.fromEntries(
@@ -240,18 +341,23 @@ export const OpenSearchBackend = <const Fields extends FieldDeclarations>({
 
     /**
      * Create the index with a mapping built from the field declarations
-     * Does nothing if it exists with that mapping, and throws, naming the field, if it exists with another
+     * Does nothing if it exists with that mapping, and throws, naming the field, if it exists with another, or naming
+     * both values if its max_result_window is smaller than the declared maxResultWindow
      */
     createIndex: async () => {
       const { body: exists } = await client.indices.exists({ index: indexName });
       if (!exists) {
-        await client.indices.create({ index: indexName, body: { mappings: { dynamic: 'strict', properties } } });
+        await client.indices.create({
+          index: indexName,
+          body: { mappings: { dynamic: 'strict', properties }, ...(indexSettings && { settings: indexSettings }) },
+        });
 
         return;
       }
 
-      const { body } = await client.indices.getMapping({ index: indexName });
-      const existing = (body[indexName].mappings.properties ?? {}) as Record<string, unknown>;
+      const { body } = await client.indices.get({ index: indexName, flat_settings: true, include_defaults: true });
+      const { mappings, settings, defaults } = body[indexName];
+      const existing = (mappings?.properties ?? {}) as Record<string, unknown>;
       const differing = [...new Set([...Object.keys(properties), ...Object.keys(existing)])].find(
         (name) => !isDeepStrictEqual(properties[name], existing[name]),
       );
@@ -259,6 +365,14 @@ export const OpenSearchBackend = <const Fields extends FieldDeclarations>({
         throw new Error(
           `Index "${indexName}" exists with a different mapping for field "${differing}" than its declaration: ` +
             `${JSON.stringify(existing[differing] ?? null)} instead of ${JSON.stringify(properties[differing] ?? null)}`,
+        );
+      }
+
+      const indexWindow = Number({ ...defaults, ...settings }['index.max_result_window']);
+      if (indexWindow < maxResultWindow) {
+        throw new Error(
+          `Index "${indexName}" exists with a max_result_window of ${indexWindow}, ` +
+            `smaller than the declared maxResultWindow of ${maxResultWindow}`,
         );
       }
     },

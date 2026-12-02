@@ -66,6 +66,15 @@ _Avoid_: mapping, schema, index field.
 `filter`, `facet` or `sort`. Roles decide what `/capabilities` publishes.
 _Avoid_: capability, flag.
 
+**Labelled field**: A field whose values each have a label to show, such as
+a collection's ID and its name. Filters and Facets use the value; sorts and
+text search use the label; an advanced query matches the label's words or
+the exact value. _Avoid_: display field, lookup field.
+
+**Facet value**: One entry in a facet: `name`, the value a filter matches,
+an optional `label` to show, and `count`, the matching entities that have
+it. _Avoid_: bucket, facet item.
+
 **Search visibility filter**: The consumer's rule for which search documents
 are visible to a request, written over `id` and declared fields in one
 language every search backend applies. Separate from the entity visibility

@@ -39,6 +39,7 @@ type SearchBody = {
   searchTime: number;
   entities: (AuthorisedEntity & { searchExtra?: unknown })[];
   facets: Record<string, { name: string; count: number }[]>;
+  incompleteFacets?: string[];
   geohashGrid?: Record<string, number>;
 };
 
@@ -197,6 +198,40 @@ describe('Search Route', () => {
       const response = await search({});
 
       expect(response.statusCode).toBe(400);
+    });
+  });
+
+  describe('the result window', () => {
+    it('rejects offset + limit past the declared maxResultWindow with a 400 without searching', async () => {
+      const { requests } = await setup({ extraCapabilities: { maxResultWindow: 1000 } });
+
+      const response = await search({ query: 'test', offset: 950, limit: 51 });
+
+      expect(response.statusCode).toBe(400);
+      const { error } = response.json<StandardErrorResponse>();
+      expect(error.code).toBe('VALIDATION_ERROR');
+      expect(error.details?.violations).toEqual([
+        { field: '/offset', message: 'offset + limit is past the maxResultWindow of 1000', value: 1001 },
+      ]);
+      expect(requests).toHaveLength(0);
+    });
+
+    it('serves a page ending exactly at the maxResultWindow', async () => {
+      const { requests } = await setup({ extraCapabilities: { maxResultWindow: 1000 } });
+
+      const response = await search({ query: 'test', offset: 950, limit: 50 });
+
+      expect(response.statusCode).toBe(200);
+      expect(requests).toHaveLength(1);
+    });
+
+    it('has no limit when no maxResultWindow is declared', async () => {
+      const { requests } = await setup();
+
+      const response = await search({ query: 'test', offset: 1_000_000, limit: 1000 });
+
+      expect(response.statusCode).toBe(200);
+      expect(requests[0]).toMatchObject({ offset: 1_000_000, limit: 1000 });
     });
   });
 
@@ -623,6 +658,100 @@ describe('Search Route', () => {
 
       expect(response.statusCode).toBe(200);
       expect(requests[0].boundingBox).toEqual(boundingBox);
+    });
+  });
+
+  describe('facet value limits', () => {
+    const facetSize = { facetSize: { default: 20, max: 100 } };
+
+    it.each([
+      ['no facetSize declared', {}, { inLanguage: 10 }, '/facetSize', "facetSize isn't supported"],
+      [
+        'an undeclared facet',
+        facetSize,
+        { mediaType: 10 },
+        '/facetSize/mediaType',
+        "mediaType isn't a declared string facet",
+      ],
+      ['a boolean facet', facetSize, { open: 10 }, '/facetSize/open', "open isn't a declared string facet"],
+      ['a size below 1', facetSize, { inLanguage: 0 }, '/facetSize/inLanguage', 'inLanguage must be from 1 to 100'],
+      ['a size above max', facetSize, { inLanguage: 101 }, '/facetSize/inLanguage', 'inLanguage must be from 1 to 100'],
+    ])('rejects a facetSize with %s with a 400 without searching', async (_problem, extra, size, field, message) => {
+      const { requests } = await setup({ extraCapabilities: extra });
+
+      const response = await search({ query: '', facetSize: size });
+
+      expect(response.statusCode).toBe(400);
+      const { error } = response.json<StandardErrorResponse>();
+      expect(error.code).toBe('VALIDATION_ERROR');
+      expect(error.details?.violations).toEqual([expect.objectContaining({ field, message })]);
+      expect(requests).toHaveLength(0);
+    });
+
+    it('rejects a facet size that is not an integer with a 400', async () => {
+      const { requests } = await setup({ extraCapabilities: facetSize });
+
+      const response = await search({ query: '', facetSize: { inLanguage: 2.5 } });
+
+      expect(response.statusCode).toBe(400);
+      expect(requests).toHaveLength(0);
+    });
+
+    it.each([
+      ['the default', {}, 20],
+      ['the requested size', { facetSize: { inLanguage: 100 } }, 100],
+    ])('resolves each string facet to %s', async (_case, payload, size) => {
+      const { requests } = await setup({ extraCapabilities: facetSize });
+
+      const response = await search({ query: '', ...payload });
+
+      expect(response.statusCode).toBe(200);
+      expect(requests[0].facetSizes).toEqual({ inLanguage: size });
+    });
+
+    it('sends no facet sizes when no facetSize is declared', async () => {
+      const { requests } = await setup();
+
+      await search({ query: '' });
+
+      expect(requests[0]).not.toHaveProperty('facetSizes');
+    });
+
+    it.each([
+      ['the incomplete facets', { incompleteFacets: ['inLanguage'] }, ['inLanguage']],
+      ['none when the backend gives none', {}, []],
+    ])('always sends incompleteFacets when facetSize is declared: %s', async (_case, extra, expected) => {
+      await setup({ extraCapabilities: facetSize, respond: () => ({ total: 0, hits: [], ...extra }) });
+
+      const body = (await search({ query: '' })).json<SearchBody>();
+
+      expect(body.incompleteFacets).toEqual(expected);
+    });
+
+    it('omits incompleteFacets when no facetSize is declared', async () => {
+      await setup({ respond: () => ({ total: 0, hits: [], incompleteFacets: ['inLanguage'] }) });
+
+      const body = (await search({ query: '' })).json<SearchBody>();
+
+      expect(body).not.toHaveProperty('incompleteFacets');
+    });
+
+    it('accepts limit 0, passing it to the backend', async () => {
+      const { requests } = await setup({
+        respond: () => ({ total: 7, hits: [], facets: { inLanguage: [{ name: 'eng', count: 7 }] } }),
+      });
+
+      const response = await search({ query: '', limit: 0 });
+
+      expect(response.statusCode).toBe(200);
+      expect(requests[0].limit).toBe(0);
+      expect(response.json<SearchBody>()).toMatchObject({ total: 7, entities: [] });
+    });
+
+    it('rejects a negative limit with a 400', async () => {
+      await setup();
+
+      expect((await search({ query: '', limit: -1 })).statusCode).toBe(400);
     });
   });
 

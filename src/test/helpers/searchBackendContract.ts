@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { SearchBackend } from '../../search/backend.js';
+import type { FacetSize, SearchBackend } from '../../search/backend.js';
 import type { FieldDeclarations, SearchDocument } from '../../search/fields.js';
 import type { SearchVisibilityWhere } from '../../search/visibility.js';
 import type { StandardErrorResponse } from '../../utils/errors.js';
@@ -8,9 +8,11 @@ import { buildTestApp, createTestEntities } from '../integration.setup.js';
 
 export type SearchBackendContractHarness<Backend extends SearchBackend = SearchBackend> = {
   /** Call the backend's factory */
-  create: (fields: FieldDeclarations) => Backend;
+  create: (fields: FieldDeclarations, options?: { facetSize?: FacetSize }) => Backend;
   /** Make the backend ready to index, starting from nothing stored */
   prepare: (backend: Backend) => Promise<void>;
+  /** The maxResultWindow the backend declares by default, if any */
+  maxResultWindow?: number;
 };
 
 const fields = {
@@ -19,7 +21,7 @@ const fields = {
   inLanguage: { type: 'keyword', facet: true, label: 'Language' },
   open: { type: 'boolean', facet: true },
   pages: { type: 'number', filter: true, sort: true },
-  region: { type: 'text', basic: false, facet: { size: 2 } },
+  region: { type: 'text', basic: false, facet: true },
   secret: { type: 'keyword' },
 } satisfies FieldDeclarations;
 
@@ -44,7 +46,8 @@ const docs: SearchDocument<typeof fields>[] = [
 type SearchBody = {
   total: number;
   entities: { id: string }[];
-  facets: Record<string, { name: string; count: number }[]>;
+  facets: Record<string, { name: string; label?: string; count: number }[]>;
+  incompleteFacets?: string[];
 };
 
 /**
@@ -57,12 +60,19 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
   describe(`${name} search contract`, () => {
     let app: FastifyInstance;
 
-    const load = async (fieldsToDeclare: FieldDeclarations, docsToIndex: SearchDocument[]) => {
-      const backend = harness.create(fieldsToDeclare);
+    const load = async (
+      fieldsToDeclare: FieldDeclarations,
+      docsToIndex: SearchDocument[],
+      { where, ...options }: { where?: unknown } & Parameters<typeof harness.create>[1] = {},
+    ) => {
+      const backend = harness.create(fieldsToDeclare, options);
       await harness.prepare(backend);
       await createTestEntities(docsToIndex.map((doc) => ({ id: doc.id, name: String(doc.name ?? doc.id) })));
       await backend.index(docsToIndex);
-      app = await buildTestApp({ search: backend });
+      app = await buildTestApp({
+        search: backend,
+        ...(where !== undefined && { searchVisibilityFilter: () => where as SearchVisibilityWhere }),
+      });
     };
 
     const search = async (payload: object) => {
@@ -97,6 +107,8 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
           sorts: { name: { label: 'Name' }, pages: {} },
           searchTypes: { basic: {} },
           geo: { supported: false },
+          facetSize: { default: 20, max: 1000 },
+          ...(harness.maxResultWindow !== undefined && { maxResultWindow: harness.maxResultWindow }),
         });
       });
 
@@ -151,7 +163,7 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
         expect(body.entities.map((entity) => entity.id).sort()).toEqual(expected.map(id));
       });
 
-      it('names facet buckets by value and orders them by count, then name, up to the facet size', async () => {
+      it('names facet buckets by value and orders them by count, then name', async () => {
         const { facets } = await search({ query: '' });
 
         expect(facets).toEqual({
@@ -167,6 +179,7 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
           region: [
             { name: 'Central Australia', count: 3 },
             { name: 'Arnhem Land', count: 1 },
+            { name: 'Pacific', count: 1 },
           ],
         });
       });
@@ -211,6 +224,51 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
 
         expect(response.statusCode).toBe(400);
         expect(response.json<StandardErrorResponse>().error.code).toBe('VALIDATION_ERROR');
+      });
+    });
+
+    describe('id in basic search', () => {
+      // An id whose words both backends parse the same way, so another entity can match them
+      const target = 'urn:example:kangaroo';
+
+      const idDocs = [
+        { id: target, name: 'alpha', tags: 'a' },
+        { id: id(2), name: `${target} ${target} ${target}`, tags: 'b' },
+        { id: id(3), name: 'charlie', tags: 'a' },
+      ];
+
+      it('ranks the entity whose id is the query first, ahead of entities matching its words', async () => {
+        await load({ name: { type: 'text', weight: 4 }, tags: { type: 'keyword', facet: true } }, idDocs);
+
+        const body = await search({ query: target });
+
+        expect(body.entities.map((entity) => entity.id)).toEqual([target, id(2)]);
+        expect(body.total).toBe(2);
+        expect(body.facets.tags).toEqual([
+          { name: 'a', count: 1 },
+          { name: 'b', count: 1 },
+        ]);
+      });
+
+      it('matches an id when no field is in basic search', async () => {
+        await load({ name: { type: 'text', basic: false }, tags: { type: 'keyword' } }, idDocs);
+
+        const body = await search({ query: target });
+
+        expect(body.total).toBe(1);
+        expect(body.entities.map((entity) => entity.id)).toEqual([target]);
+      });
+
+      it("doesn't match a hidden entity's id", async () => {
+        await load({ name: { type: 'text', basic: false }, tags: { type: 'keyword', facet: true } }, idDocs, {
+          where: { id: { not: target } },
+        });
+
+        const body = await search({ query: target });
+
+        expect(body.total).toBe(0);
+        expect(body.entities).toEqual([]);
+        expect(body.facets).toEqual({ tags: [] });
       });
     });
 
@@ -503,6 +561,8 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
       const body = await search({ query: '', limit: 1 });
 
       expect(body.total).toBe(10_001);
+      const end = harness.maxResultWindow ?? many.length;
+      expect((await search({ query: '', limit: 1, offset: end - 1 })).entities).toHaveLength(1);
     });
 
     describe('search visibility', () => {
@@ -521,14 +581,6 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
         { id: id(3) },
         { id: id(4), tags: ['c'], pages: 20, created: '2020-01-01T10:00:00+10:00' },
       ];
-
-      const loadVisible = async (where: unknown) => {
-        const backend = harness.create(visibilityFields);
-        await harness.prepare(backend);
-        await createTestEntities(visibilityDocs.map((doc) => ({ id: doc.id, name: doc.id })));
-        await backend.index(visibilityDocs);
-        app = await buildTestApp({ search: backend, searchVisibilityFilter: () => where as SearchVisibilityWhere });
-      };
 
       it.each<[string, SearchVisibilityWhere<typeof visibilityFields>, number[]]>([
         ['everything for {}', {}, [1, 2, 3, 4]],
@@ -562,7 +614,7 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
         ['NOT, matching none of its filters', { NOT: [{ draft: true }, { pages: 20 }] }, [2, 3]],
         ['undefined as no condition', { draft: undefined, pages: { gte: undefined, lt: 10 } }, [2]],
       ])('applies %s to hits and total', async (_case, where, expected) => {
-        await loadVisible(where);
+        await load(visibilityFields, visibilityDocs, { where });
 
         const body = await search({ query: '' });
 
@@ -571,7 +623,7 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
       });
 
       it('counts facets over visible entities only', async () => {
-        await loadVisible({ draft: { not: true } });
+        await load(visibilityFields, visibilityDocs, { where: { draft: { not: true } } });
 
         const { facets } = await search({ query: '' });
 
@@ -599,7 +651,7 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
         ['a nested filter that is a class instance', { AND: [new URL('https://example.org')] }, 'AND[0]'],
         ['a field condition that is a Map', { draft: new Map([['not', true]]) }, 'draft'],
       ])('answers a filter with %s with a 500, logging the field', async (_case, where, field) => {
-        await loadVisible(where);
+        await load(visibilityFields, visibilityDocs, { where });
         const logError = vi.spyOn(app.log, 'error');
 
         const response = await app.inject({ method: 'POST', url: '/search', payload: { query: '' } });
@@ -659,6 +711,362 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
 
         expect(response.statusCode).toBe(422);
         expect(response.json<StandardErrorResponse>().error.code).toBe('VALIDATION_ERROR');
+      });
+    });
+
+    describe('labelled fields', () => {
+      const labelledFields = {
+        collection: { type: 'labelled', facet: true, label: 'Collection' },
+        inLanguage: { type: 'labelled', facet: true },
+        licence: { type: 'labelled', filter: true },
+      } satisfies FieldDeclarations;
+
+      const labelledDocs: SearchDocument<typeof labelledFields>[] = [
+        {
+          id: id(1),
+          collection: { value: 'c1', label: 'Alpha' },
+          inLanguage: [
+            { value: 'eng', label: 'English' },
+            { value: 'nys', label: 'Nyungar' },
+          ],
+          licence: { value: 'open', label: 'Open' },
+        },
+        {
+          id: id(2),
+          collection: { value: 'c1', label: 'Alpha' },
+          inLanguage: [
+            { value: 'eng', label: 'English' },
+            { value: 'eng', label: 'English (Australia)' },
+          ],
+        },
+        { id: id(3), collection: { value: 'c2', label: 'Alpha' }, inLanguage: { value: 'eng', label: 'English' } },
+        {
+          id: id(4),
+          collection: { value: 'c3', label: 'Old name' },
+          inLanguage: [
+            { value: 'eng', label: 'Anglais' },
+            { value: 'eng', label: 'Anglais' },
+            { value: 'eng', label: 'Anglais' },
+          ],
+        },
+        { id: id(5), collection: { value: 'c3', label: 'New name' } },
+        { id: id(6), collection: { value: 'c3', label: 'New name' } },
+        { id: id(7), collection: { value: 'c4', label: 'beta' } },
+        { id: id(8), collection: { value: 'c4', label: 'Beta' } },
+        { id: id(9), licence: { value: 'closed', label: 'Closed' } },
+      ];
+
+      it('publishes labelled fields as string filters', async () => {
+        await load(labelledFields, labelledDocs);
+
+        const response = await app.inject({ method: 'GET', url: '/capabilities' });
+
+        expect(response.json().search).toMatchObject({
+          filters: {
+            collection: { type: 'string', label: 'Collection' },
+            inLanguage: { type: 'string' },
+            licence: { type: 'string' },
+          },
+          facets: { collection: { label: 'Collection' }, inLanguage: {} },
+        });
+      });
+
+      it.each([
+        ['a value', { collection: ['c1'] }, [1, 2]],
+        ['a value, not its label', { collection: ['Alpha'] }, []],
+        ['any of several values', { collection: ['c2', 'c4'] }, [3, 7, 8]],
+        ['a value in an array', { inLanguage: ['nys'] }, [1]],
+        ['a field that is only a filter', { licence: ['closed'] }, [9]],
+      ])('filters by %s', async (_filter, filters, expected) => {
+        await load(labelledFields, labelledDocs);
+
+        const body = await search({ query: '', filters });
+
+        expect(body.total).toBe(expected.length);
+        expect(body.entities.map((entity) => entity.id).sort()).toEqual(expected.map(id));
+      });
+
+      it('gives Facet values with the most common label, counting entities, ordered by count then name', async () => {
+        await load(labelledFields, labelledDocs);
+
+        const { facets } = await search({ query: '' });
+
+        expect(facets).toEqual({
+          collection: [
+            { name: 'c3', label: 'New name', count: 3 },
+            { name: 'c1', label: 'Alpha', count: 2 },
+            { name: 'c4', label: 'Beta', count: 2 },
+            { name: 'c2', label: 'Alpha', count: 1 },
+          ],
+          inLanguage: [
+            { name: 'eng', label: 'English', count: 4 },
+            { name: 'nys', label: 'Nyungar', count: 1 },
+          ],
+        });
+      });
+
+      it('counts Facet values over the filtered hits', async () => {
+        await load(labelledFields, labelledDocs);
+
+        const { facets } = await search({ query: '', filters: { collection: ['c3'] } });
+
+        expect(facets.inLanguage).toEqual([{ name: 'eng', label: 'Anglais', count: 1 }]);
+      });
+
+      it('limits labelled Facet values to the facet size, listing the incomplete ones', async () => {
+        await load(labelledFields, labelledDocs);
+
+        const body = await search({ query: '', facetSize: { collection: 2, inLanguage: 2 } });
+
+        expect(body.facets.collection).toEqual([
+          { name: 'c3', label: 'New name', count: 3 },
+          { name: 'c1', label: 'Alpha', count: 2 },
+        ]);
+        expect(body.incompleteFacets).toEqual(['collection']);
+      });
+
+      it.each<[string, SearchVisibilityWhere<typeof labelledFields>, number[]]>([
+        ['equals on a value', { collection: 'c1' }, [1, 2]],
+        ['equals on a label, matching nothing', { collection: 'Alpha' }, []],
+        ['in on values', { inLanguage: { in: ['nys'] } }, [1]],
+        ['notIn on values', { collection: { notIn: ['c1', 'c3', 'c4'] } }, [3, 9]],
+        ['null to entities missing the field', { collection: null }, [9]],
+      ])('applies a search visibility filter with %s', async (_case, where, expected) => {
+        await load(labelledFields, labelledDocs, { where });
+
+        const body = await search({ query: '' });
+
+        expect(body.total).toBe(expected.length);
+        expect(body.entities.map((entity) => entity.id).sort()).toEqual(expected.map(id));
+      });
+
+      it('counts labelled Facet values over visible entities only', async () => {
+        await load(labelledFields, labelledDocs, { where: { collection: { notIn: ['c3'] } } });
+
+        const { facets } = await search({ query: '' });
+
+        expect(facets.collection.map(({ name }) => name)).toEqual(['c1', 'c4', 'c2']);
+        expect(facets.inLanguage).toEqual([
+          { name: 'eng', label: 'English', count: 3 },
+          { name: 'nys', label: 'Nyungar', count: 1 },
+        ]);
+      });
+
+      it('answers a search visibility filter with a labelled value object with a 500, naming the field', async () => {
+        await load(labelledFields, labelledDocs, { where: { collection: { in: [{ value: 'c1' }] } } });
+        const logError = vi.spyOn(app.log, 'error');
+
+        const response = await app.inject({ method: 'POST', url: '/search', payload: { query: '' } });
+
+        expect(response.statusCode).toBe(500);
+        expect(logError).toHaveBeenCalledWith({
+          err: expect.objectContaining({ message: expect.stringContaining('"collection"') }),
+        });
+      });
+    });
+
+    describe('labelled sort', () => {
+      const sortFields = {
+        collection: { type: 'labelled', sort: true, label: 'Collection' },
+      } satisfies FieldDeclarations;
+
+      const sortDocs: SearchDocument<typeof sortFields>[] = [
+        { id: id(1), collection: { value: 'c1', label: 'Beta' } },
+        { id: id(2), collection: { value: 'c2', label: 'alpha' } },
+        { id: id(3), collection: { value: 'c3', label: 'Alpha' } },
+        { id: id(4) },
+        { id: id(5), collection: { value: 'c5', label: 'Beta' } },
+        { id: id(6), collection: { value: 'c0', label: 'Gamma' } },
+      ];
+
+      beforeEach(async () => {
+        await load(sortFields, sortDocs);
+      });
+
+      it('publishes a labelled sort field in sorts', async () => {
+        const response = await app.inject({ method: 'GET', url: '/capabilities' });
+
+        expect(response.json().search.sorts).toEqual({ collection: { label: 'Collection' } });
+      });
+
+      it.each([
+        ['asc', [3, 1, 5, 6, 2, 4]],
+        ['desc', [2, 6, 1, 5, 3, 4]],
+      ])('sorts by label %s, ties by id and missing values last', async (order, expected) => {
+        expect(await ids({ query: '', sort: 'collection', order })).toEqual(expected.map(id));
+      });
+
+      it('pages through a labelled sort', async () => {
+        const paged = [
+          ...(await ids({ query: '', sort: 'collection', limit: 2, offset: 0 })),
+          ...(await ids({ query: '', sort: 'collection', limit: 2, offset: 2 })),
+          ...(await ids({ query: '', sort: 'collection', limit: 2, offset: 4 })),
+        ];
+
+        expect(paged).toEqual([3, 1, 5, 6, 2, 4].map(id));
+      });
+    });
+
+    describe('labelled search', () => {
+      const searchFields = {
+        title: { type: 'text', weight: 4 },
+        inLanguage: { type: 'labelled', advanced: true, basic: true, weight: 1 },
+        licence: { type: 'labelled', advanced: true },
+      } satisfies FieldDeclarations;
+
+      const searchDocs: SearchDocument<typeof searchFields>[] = [
+        { id: id(1), title: 'alpha', inLanguage: { value: 'http://lang/eng', label: 'Australian English' } },
+        {
+          id: id(2),
+          title: 'bravo',
+          inLanguage: [
+            { value: 'http://lang/fra', label: 'French' },
+            { value: 'English', label: 'Anglais' },
+          ],
+        },
+        { id: id(3), title: 'charlie', inLanguage: { value: 'http://lang/x', label: 'English Australian' } },
+        { id: id(4), title: 'Kriol stories' },
+        { id: id(5), title: 'echo', inLanguage: { value: 'tjukurpa', label: 'Kriol' } },
+        { id: id(6), title: 'foxtrot', licence: { value: 'cc-by', label: 'Creative Commons' } },
+      ];
+
+      const advanced = async (query: string) => (await ids({ searchType: 'advanced', query })).sort();
+
+      it('publishes labelled advanced fields', async () => {
+        await load(searchFields, searchDocs);
+
+        const response = await app.inject({ method: 'GET', url: '/capabilities' });
+
+        expect(response.json().search.searchTypes).toEqual({
+          basic: {},
+          advanced: { fields: { inLanguage: {}, licence: {} } },
+        });
+      });
+
+      it.each([
+        ['label words, or a value exactly', 'inLanguage:English', [1, 2, 3]],
+        ['all the label words', 'inLanguage: Australian English', [1, 3]],
+        ['a quoted term as a phrase only', 'inLanguage:"Australian English"', [1]],
+        ['a whole value exactly', 'inLanguage:"http://lang/fra"', [2]],
+        ['a value, not part of it', 'inLanguage:lang', []],
+        ['label words of a field not in basic search', 'licence:commons', [6]],
+        ['the negation of the whole match', 'NOT inLanguage:English', [4, 5, 6]],
+      ])('matches %s in an advanced query', async (_case, query, expected) => {
+        await load(searchFields, searchDocs);
+
+        expect(await advanced(query)).toEqual(expected.map(id));
+      });
+
+      it('finds label words in basic search, ranked by weight below a higher-weighted text match', async () => {
+        await load(searchFields, searchDocs);
+
+        expect(await ids({ query: 'Kriol' })).toEqual([id(4), id(5)]);
+      });
+
+      it.each([
+        ['a value', 'tjukurpa'],
+        ['the label of a field without basic: true', 'Commons'],
+      ])("doesn't find %s in basic search", async (_case, query) => {
+        await load(searchFields, searchDocs);
+
+        expect(await ids({ query })).toEqual([]);
+      });
+
+      it('matches an id and label words when only labelled fields are in basic search', async () => {
+        await load(
+          {
+            title: { type: 'text', basic: false },
+            inLanguage: { type: 'labelled', basic: true },
+            licence: { type: 'labelled' },
+          },
+          searchDocs,
+        );
+
+        expect(await ids({ query: id(6) })).toEqual([id(6)]);
+        expect(await ids({ query: 'Kriol' })).toEqual([id(5)]);
+      });
+    });
+
+    describe('facet value limits', () => {
+      const limitFields = {
+        tags: { type: 'keyword', facet: true },
+        kind: { type: 'text', basic: false, facet: true },
+        open: { type: 'boolean', facet: true },
+        created: { type: 'date', facet: true },
+      } satisfies FieldDeclarations;
+
+      const limitDocs: SearchDocument<typeof limitFields>[] = [
+        { id: id(1), tags: ['a', 'b', 'c', 'd'], kind: 'item', open: true, created: '2001' },
+        { id: id(2), tags: ['a', 'b', 'c'], kind: 'item', open: false, created: '2002' },
+        { id: id(3), tags: ['a', 'b'], kind: 'item', open: true },
+        { id: id(4), tags: 'a' },
+      ];
+
+      const facetSize = { default: 1, max: 4 };
+
+      it('publishes the facetSize option in capabilities', async () => {
+        await load(limitFields, limitDocs, { facetSize });
+
+        const response = await app.inject({ method: 'GET', url: '/capabilities' });
+
+        expect(response.json().search.facetSize).toEqual({ default: 1, max: 4 });
+      });
+
+      it('limits string facets to the default size, listing the incomplete ones', async () => {
+        await load(limitFields, limitDocs, { facetSize });
+
+        const body = await search({ query: '' });
+
+        expect(body.facets).toEqual({
+          tags: [{ name: 'a', count: 4 }],
+          kind: [{ name: 'item', count: 3 }],
+          open: [
+            { name: 'true', count: 2 },
+            { name: 'false', count: 1 },
+          ],
+          created: [
+            { name: '2001', count: 1 },
+            { name: '2002', count: 1 },
+          ],
+        });
+        expect(body.incompleteFacets).toEqual(['tags']);
+      });
+
+      it.each([
+        [3, ['a', 'b', 'c'], ['tags']],
+        [4, ['a', 'b', 'c', 'd'], []],
+      ])('raises one facet to the requested size %i', async (size, names, incomplete) => {
+        await load(limitFields, limitDocs, { facetSize });
+
+        const body = await search({ query: '', facetSize: { tags: size } });
+
+        expect(body.facets.tags.map(({ name }) => name)).toEqual(names);
+        expect(body.facets.kind).toEqual([{ name: 'item', count: 3 }]);
+        expect(body.incompleteFacets).toEqual(incomplete);
+      });
+
+      it('limits string facets to 20 Facet values when the facetSize option is omitted', async () => {
+        const manyTags = Array.from({ length: 21 }, (_, index) => `tag${String(index).padStart(2, '0')}`);
+        await load(limitFields, [{ id: id(1), tags: manyTags, open: true }]);
+
+        const body = await search({ query: '' });
+
+        expect(body.facets.tags.map(({ name }) => name)).toEqual(manyTags.slice(0, 20));
+        expect(body.incompleteFacets).toEqual(['tags']);
+      });
+
+      it('returns no entities for limit 0, with the total and Facets', async () => {
+        await load(limitFields, limitDocs, { facetSize });
+
+        const body = await search({ query: '', filters: { open: ['true'] }, limit: 0, facetSize: { tags: 2 } });
+
+        expect(body.entities).toEqual([]);
+        expect(body.total).toBe(2);
+        expect(body.facets.tags).toEqual([
+          { name: 'a', count: 2 },
+          { name: 'b', count: 2 },
+        ]);
+        expect(body.incompleteFacets).toEqual(['tags']);
       });
     });
   });

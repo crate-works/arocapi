@@ -1,14 +1,12 @@
 import type { QueryContainer } from '@opensearch-project/opensearch/api/_types/_common.query_dsl.js';
-import { toWire } from '../fields.js';
+import { type FieldDeclarations, toWire } from '../fields.js';
 import type { VisibilityCondition } from '../visibility.js';
+import { exactField, nestedFor, presenceField } from './paths.js';
 
 /**
  * Translate a checked search visibility filter to an OpenSearch filter, comparing each field's exact form
  */
-export const visibilityQuery = (
-  condition: VisibilityCondition,
-  exactField: (name: string) => string,
-): QueryContainer => {
+export const visibilityQuery = (condition: VisibilityCondition, fields: FieldDeclarations): QueryContainer => {
   const translate = (node: VisibilityCondition): QueryContainer => {
     switch (node.type) {
       case 'and':
@@ -20,9 +18,9 @@ export const visibilityQuery = (
       case 'not':
         return { bool: { must_not: [translate(node.clause)] } };
       case 'in':
-        return { terms: { [exactField(node.field)]: node.values.map(toWire) } };
+        return nestedFor(fields, node.field, { terms: { [exactField(fields, node.field)]: node.values.map(toWire) } });
       case 'present':
-        return { exists: { field: node.field } };
+        return nestedFor(fields, node.field, { exists: { field: presenceField(fields, node.field) } });
       case 'range':
         return {
           range: {

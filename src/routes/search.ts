@@ -10,6 +10,7 @@ import {
   type SearchRequest,
   type SearchResult,
 } from '../search/backend.js';
+import { facetSizeResolver, facetSizeViolations } from '../search/facetSize.js';
 import {
   boundingBoxSchema,
   filterValueSchema,
@@ -27,9 +28,10 @@ const searchParamsSchema = z.object({
   searchType: z.enum(['basic', 'advanced']).default('basic'),
   query: z.string(),
   filters: z.record(z.string(), filterValueSchema).default({}),
+  facetSize: z.record(z.string(), z.number().int()).optional(),
   boundingBox: boundingBoxSchema.optional(),
   geohashPrecision: z.number().int().min(1).max(12).optional(),
-  limit: z.number().int().min(1).max(1000).default(100),
+  limit: z.number().int().min(0).max(1000).default(100),
   offset: z.number().int().min(0).default(0),
   sort: z.string().default('relevance'),
   order: z.enum(['asc', 'desc']).default('asc'),
@@ -68,14 +70,22 @@ const search: FastifyPluginAsync<SearchRouteOptions> = async (fastify, opts) => 
   } = opts;
   const { capabilities } = backend;
   const noFacets = Object.fromEntries(Object.keys(capabilities.facets).map((name) => [name, []]));
+  const resolveFacetSizes = facetSizeResolver(capabilities);
 
-  const violations = ({ searchType, sort }: SearchParams) => {
+  const violations = ({ searchType, sort, offset, limit }: SearchParams) => {
     const found: Violation[] = [];
     if (!Object.hasOwn(capabilities.searchTypes, searchType)) {
       found.push({ field: '/searchType', message: `${searchType} search isn't supported`, value: searchType });
     }
     if (sort !== 'relevance' && !Object.hasOwn(capabilities.sorts, sort)) {
       found.push({ field: '/sort', message: `${sort} isn't a declared sort`, value: sort });
+    }
+    if (capabilities.maxResultWindow !== undefined && offset + limit > capabilities.maxResultWindow) {
+      found.push({
+        field: '/offset',
+        message: `offset + limit is past the maxResultWindow of ${capabilities.maxResultWindow}`,
+        value: offset + limit,
+      });
     }
 
     return found;
@@ -92,6 +102,7 @@ const search: FastifyPluginAsync<SearchRouteOptions> = async (fastify, opts) => 
       const { filters, violations: filterProblems } = splitFilters(capabilities.filters, request.body.filters);
       const problems = [
         ...violations(request.body),
+        ...facetSizeViolations(capabilities, request.body.facetSize),
         ...filterProblems,
         ...geoViolations(capabilities.geo, request.body),
       ];
@@ -99,7 +110,8 @@ const search: FastifyPluginAsync<SearchRouteOptions> = async (fastify, opts) => 
         return reply.code(400).send(createValidationError('The request parameters are invalid', problems));
       }
 
-      const { searchType, query, filters: _, boundingBox, geohashPrecision, ...paging } = request.body;
+      const { searchType, query, filters: _, facetSize, boundingBox, geohashPrecision, ...paging } = request.body;
+      const facetSizes = resolveFacetSizes(facetSize);
 
       const searchQuery = normaliseQuery(searchType, query, capabilities.searchTypes.advanced?.fields ?? {});
       if ('problem' in searchQuery) {
@@ -119,6 +131,7 @@ const search: FastifyPluginAsync<SearchRouteOptions> = async (fastify, opts) => 
         filters,
         ...(boundingBox && { boundingBox }),
         ...(geohashPrecision !== undefined && { geohashPrecision }),
+        ...(facetSizes && { facetSizes }),
         ...paging,
         visibility,
       };
@@ -172,6 +185,7 @@ const search: FastifyPluginAsync<SearchRouteOptions> = async (fastify, opts) => 
         searchTime,
         entities,
         facets: { ...noFacets, ...result.facets },
+        ...(capabilities.facetSize && { incompleteFacets: result.incompleteFacets ?? [] }),
         ...(result.geohashGrid && { geohashGrid: result.geohashGrid }),
       };
     },

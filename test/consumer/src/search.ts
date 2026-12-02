@@ -4,6 +4,7 @@ import {
   type BackendSearchCapability,
   capabilitiesFromFields,
   checkSearchVisibility,
+  type FacetBucket,
   type Options,
   type SearchBackend,
   type SearchDocument,
@@ -21,11 +22,13 @@ declare const prisma: PostgresClient;
 
 const fields = {
   name: { type: 'text', sort: true },
-  inLanguage: { type: 'keyword', facet: { size: 500 } },
+  inLanguage: { type: 'keyword', facet: true },
   originatedOn: { type: 'date', filter: true },
   pages: { type: 'number' },
   draft: { type: 'boolean' },
   location: { type: 'geo' },
+  collection: { type: 'labelled', facet: true },
+  rootCollection: { type: 'labelled', sort: true },
 } as const;
 
 export const backend = OpenSearchBackend({ client, fields, indexName: 'catalog' });
@@ -39,6 +42,29 @@ export const doc: SearchDocument<typeof fields> = {
   pages: 12,
   draft: false,
   location: { lat: -33.87, lng: 151.21 },
+  collection: { value: 'arcp://name,AuTS', label: 'Australian Twittersphere' },
+};
+
+// A labelled field takes one { value, label } or an array of them
+export const labelledArray: SearchDocument<typeof fields> = {
+  id: 'http://example.com/1',
+  collection: [
+    { value: 'arcp://name,AuTS', label: 'Australian Twittersphere' },
+    { value: 'arcp://name,NT1', label: 'Nyungar Texts' },
+  ],
+};
+
+export const bareLabelled: SearchDocument<typeof fields> = {
+  id: 'http://example.com/1',
+  // @ts-expect-error a labelled field's value needs a label
+  collection: 'arcp://name,AuTS',
+};
+
+// A Facet value may carry a label
+export const labelledFacetValue: FacetBucket = {
+  name: 'arcp://name,AuTS',
+  label: 'Australian Twittersphere',
+  count: 3,
 };
 
 // Every field may be missing
@@ -53,11 +79,20 @@ export const wrongType: SearchDocument<typeof fields> = { id: 'http://example.co
 // @ts-expect-error name is a sort field, so it takes a single value
 export const sortArray: SearchDocument<typeof fields> = { id: 'http://example.com/1', name: ['Greeting'] };
 
+export const labelledSortArray: SearchDocument<typeof fields> = {
+  id: 'http://example.com/1',
+  // @ts-expect-error a labelled sort field takes a single { value, label }
+  rootCollection: [{ value: 'arcp://name,AuTS', label: 'Australian Twittersphere' }],
+};
+
 // @ts-expect-error a geo field holds a single point
 export const points: SearchDocument<typeof fields> = { id: 'http://example.com/1', location: [{ lat: 1, lng: 2 }] };
 
 // @ts-expect-error a search document needs an id
 export const noId: SearchDocument<typeof fields> = { name: 'Greeting' };
+
+// @ts-expect-error a facet's size is the backend's facetSize option
+export const facetWithSize = OpenSearchBackend({ client, fields: { tags: { type: 'keyword', facet: { size: 20 } } } });
 
 // Declarations written inline are inferred as literals
 export const inline = OpenSearchBackend({ client, fields: { pages: { type: 'number' } } }).index([
@@ -65,9 +100,20 @@ export const inline = OpenSearchBackend({ client, fields: { pages: { type: 'numb
   { id: 'http://example.com/1', pages: '12' },
 ]);
 
+// indexSettings are OpenSearch's own index settings, in any form it accepts
+export const withSettings = OpenSearchBackend({
+  client,
+  fields,
+  indexSettings: { 'index.max_result_window': 50_000, auto_expand_replicas: '0-1' },
+});
+
 // The reference backends satisfy the contract
 export const openSearchBackend: SearchBackend = backend;
 export const postgresBackend: SearchBackend = PostgresBackend({ prisma, fields });
+
+// Facet value limits are a backend option
+export const limitedOpenSearch = OpenSearchBackend({ client, fields, facetSize: { default: 20, max: 200 } });
+export const limitedPostgres = PostgresBackend({ prisma, fields, facetSize: { default: 20, max: 200 } });
 
 // A custom backend is an object literal
 export const custom: SearchBackend = {
@@ -98,6 +144,7 @@ export const visibility: SearchVisibilityFilter<typeof fields> = async () => ({
   draft: { not: true },
   id: { notIn: ['http://example.com/hidden'] },
   inLanguage: { in: ['eng'] },
+  collection: { notIn: ['arcp://name,hidden'] },
   name: 'Greeting',
   originatedOn: { gte: '2001', lt: new Date('2010-01-01') },
   pages: null,

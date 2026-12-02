@@ -51,7 +51,8 @@ inLanguage: eng AND (name: "red kangaroo" OR description: (wombat OR echidna)) A
 
 ## Values
 
-A `text` value matches words, a `keyword` its exact value, a `number` its numeric value and a `boolean` `true` or
+A `text` value matches words, a `keyword` its exact value, a `labelled` value its label's words (a quoted value: the
+phrase) or its exact value, a `number` its numeric value and a `boolean` `true` or
 `false`. A `date` value matches anything in the period it names, in UTC: `created: 2001` matches the whole year,
 `created: 2001-06` the month, `created: 2001-06-15` the day, and a quoted date-time such as
 `created: "2001-06-15T10:00:00+10:00"` that instant alone. A value the field can't hold is a 422.

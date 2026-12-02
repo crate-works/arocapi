@@ -1,7 +1,7 @@
 import { join, type Sql, sqltag as sql } from '@prisma/client/runtime/client';
 import { type FieldDeclarations, type FieldType, type Scalar, toWire } from '../fields.js';
 import type { VisibilityCondition } from '../visibility.js';
-import { fieldValue, parameter, valuesOf, valuesPath } from './values.js';
+import { fieldValue, matchPath, parameter, valueEquals, valuesOf } from './values.js';
 
 const OPERATORS = { lt: sql`<`, lte: sql`<=`, gt: sql`>`, gte: sql`>=` };
 
@@ -23,7 +23,7 @@ export const visibilityCondition = (condition: VisibilityCondition, fields: Fiel
       case 'not':
         return sql`NOT ${translate(node.clause)}`;
       case 'present':
-        return node.field === 'id' ? sql`TRUE` : sql`search."values" @? ${valuesPath(node.field)}::jsonpath`;
+        return node.field === 'id' ? sql`TRUE` : sql`search."values" @? ${matchPath(fields, node.field)}::jsonpath`;
       case 'in': {
         const { field, values } = node;
         if (field === 'id') {
@@ -34,9 +34,12 @@ export const visibilityCondition = (condition: VisibilityCondition, fields: Fiel
         }
 
         const { type } = fields[field];
-        const equals = values.map((value) => `@ == ${literal(type, value)}`).join(' || ');
 
-        return sql`search."values" @? ${`${valuesPath(field)} ? (${equals})`}::jsonpath`;
+        return valueEquals(
+          fields,
+          field,
+          values.map((value) => literal(type, value)),
+        );
       }
       case 'range': {
         const { type } = fields[node.field];
