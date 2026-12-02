@@ -7,7 +7,7 @@ describe('capabilitiesFromFields', () => {
       name: { type: 'text', label: 'Title', advanced: true, sort: true },
       description: { type: 'text', advanced: true },
       inLanguage: { type: 'keyword', label: 'Language', facet: true },
-      mediaType: { type: 'keyword', facet: { size: 100 } },
+      mediaType: { type: 'keyword', facet: true },
       originatedOn: { type: 'date', label: 'Date', filter: true, sort: true },
       pages: { type: 'number', filter: true },
       hasContent: { type: 'boolean', facet: true },

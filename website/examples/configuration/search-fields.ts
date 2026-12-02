@@ -5,7 +5,7 @@ import { OpenSearchBackend } from 'arocapi/search/opensearch';
 const fields = {
   name: { type: 'text', weight: 3, sort: true, label: 'Name' },
   description: { type: 'text' },
-  inLanguage: { type: 'keyword', facet: { size: 500 }, label: 'Language' },
+  inLanguage: { type: 'keyword', facet: true, label: 'Language' },
   entityType: { type: 'keyword', facet: true, label: 'Type' },
   originatedOn: { type: 'date', filter: true, sort: true, label: 'Date' },
   draft: { type: 'boolean' },
@@ -16,6 +16,7 @@ export const search = OpenSearchBackend({
   client: new Client({ node: process.env.OPENSEARCH_URL }),
   fields,
   indexName: 'catalog',
+  facetSize: { default: 20, max: 500 },
 });
 
 await search.createIndex();

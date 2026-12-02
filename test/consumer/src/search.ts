@@ -21,7 +21,7 @@ declare const prisma: PostgresClient;
 
 const fields = {
   name: { type: 'text', sort: true },
-  inLanguage: { type: 'keyword', facet: { size: 500 } },
+  inLanguage: { type: 'keyword', facet: true },
   originatedOn: { type: 'date', filter: true },
   pages: { type: 'number' },
   draft: { type: 'boolean' },
@@ -59,6 +59,9 @@ export const points: SearchDocument<typeof fields> = { id: 'http://example.com/1
 // @ts-expect-error a search document needs an id
 export const noId: SearchDocument<typeof fields> = { name: 'Greeting' };
 
+// @ts-expect-error a facet's size is the backend's facetSize option
+export const facetWithSize = OpenSearchBackend({ client, fields: { tags: { type: 'keyword', facet: { size: 20 } } } });
+
 // Declarations written inline are inferred as literals
 export const inline = OpenSearchBackend({ client, fields: { pages: { type: 'number' } } }).index([
   // @ts-expect-error pages is a number
@@ -68,6 +71,10 @@ export const inline = OpenSearchBackend({ client, fields: { pages: { type: 'numb
 // The reference backends satisfy the contract
 export const openSearchBackend: SearchBackend = backend;
 export const postgresBackend: SearchBackend = PostgresBackend({ prisma, fields });
+
+// Facet value limits are a backend option
+export const limitedOpenSearch = OpenSearchBackend({ client, fields, facetSize: { default: 20, max: 200 } });
+export const limitedPostgres = PostgresBackend({ prisma, fields, facetSize: { default: 20, max: 200 } });
 
 // A custom backend is an object literal
 export const custom: SearchBackend = {

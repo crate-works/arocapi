@@ -36,7 +36,8 @@ Hidden, Accessible and Denied entities is under [Route by route](/concepts/visib
 ## `GET /capabilities`
 
 Declares the RO-Crate API version and, as `search`, the [search backend's](/configuration/search/) `capabilities`: the
-filters, facets and sorts clients may use, the search types and whether geo is supported. The same for every request.
+filters, facets and sorts clients may use, the search types, whether geo is supported and, as `facetSize`, how many
+Facet values a `string` facet gets by default and the most a request may ask for. The same for every request.
 
 ```json
 {
@@ -47,6 +48,7 @@ filters, facets and sorts clients may use, the search types and whether geo is s
   "search": {
     "filters": { "inLanguage": { "type": "string", "label": "Language" } },
     "facets": { "inLanguage": { "label": "Language" } },
+    "facetSize": { "default": 20, "max": 1000 },
     "sorts": { "name": { "label": "Name" } },
     "searchTypes": { "basic": {} },
     "geo": { "supported": false }
@@ -114,9 +116,10 @@ JSON body:
 | `query`            | string, **required**                            | none        | Search text. Empty matches every visible entity. |
 | `searchType`       | a search type in `/capabilities`                | `basic`     | `basic` is free text the backend interprets its own way. |
 | `filters`          | `Record<string, string[] \| { gte?, lte? } \| { gte?, lte? }[]>` | none | Per declared filter, exact values or, for `date` and `number` filters, inclusive ranges: any value or range within a field, every field. See [Dates](/configuration/search/#dates). |
+| `facetSize`        | `Record<string, integer>`                       | none        | Facet values to return per `string` facet, from 1 to the backend's `facetSize.max`. A 400 when the backend declares no `facetSize` or a key isn't a `string` facet. See [Facet value limits](/configuration/search/#facet-value-limits). |
 | `boundingBox`      | `{ topRight: { lat, lng }, bottomLeft: { lat, lng } }` | none | Only entities inside, when geo is supported. |
 | `geohashPrecision` | integer, 1 to 12                                | none        | Return a geohash grid over the box; needs `boundingBox`. |
-| `limit`            | integer, 1 to 1000                              | `100`       | Page size.                                      |
+| `limit`            | integer, 0 to 1000                              | `100`       | Page size. `0` returns no entities, only `total` and Facets. |
 | `offset`           | integer, 0 or more                              | `0`         | Hits to skip.                                   |
 | `sort`             | a sort in `/capabilities`, or `relevance`       | `relevance` | Sort field. `relevance` is best match first.    |
 | `order`            | `asc`, `desc`                                   | `asc`       | Sort direction.                                 |
@@ -133,4 +136,5 @@ Response:
 | `searchTime`  | `number`                                     | Time spent in the search backend, in milliseconds.            |
 | `entities`    | array                                        | Entities in hit order after the entity transformers, each with the backend's `searchExtra` (such as `score`) if it gives one. |
 | `facets`      | `Record<string, { name, count }[]>`          | One list per declared facet, ordered by count, then name; empty when nothing matches. |
+| `incompleteFacets` | `string[]`                              | The `string` facets with more Facet values than returned. Present, perhaps `[]`, when the backend declares `facetSize`. |
 | `geohashGrid` | `Record<string, number>`                     | Counts per geohash, when the backend gives them.              |

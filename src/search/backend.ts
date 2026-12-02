@@ -10,6 +10,8 @@ type Labelled = { label?: string };
 export type BackendSearchCapability = {
   filters: Record<string, Labelled & { type: 'string' | 'date' | 'number' | 'boolean' }>;
   facets: Record<string, Labelled>;
+  /** Facet value limit for `string` facets; absent means every Facet value is returned */
+  facetSize?: { default: number; max: number };
   sorts: Record<string, Labelled>;
   searchTypes: { basic: Record<string, never>; advanced?: { fields: Record<string, Labelled> } };
   geo: { supported: boolean };
@@ -45,6 +47,9 @@ export type SearchRequest = SearchQuery & {
   };
   boundingBox?: BoundingBox;
   geohashPrecision?: number;
+  /** Every declared `string` facet's resolved size, present only when the backend declares `facetSize` */
+  facetSizes?: Record<string, number>;
+  /** 0 for facets and total only */
   limit: number;
   offset: number;
   /** A declared sort, or `relevance`: best match first, stable for an empty query */
@@ -67,6 +72,8 @@ export type SearchResult = {
   /** Ordered */
   hits: { id: string; searchExtra?: SearchExtra }[];
   facets?: Record<string, FacetBucket[]>;
+  /** The `string` facets with more Facet values than returned */
+  incompleteFacets?: string[];
   geohashGrid?: Record<string, number>;
 };
 

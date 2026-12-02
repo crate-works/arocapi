@@ -1,5 +1,12 @@
 import { join, type Sql, sqltag as sql } from '@prisma/client/runtime/client';
-import { SearchQueryError, type SearchRequest, type SearchResult } from '../backend.js';
+import {
+  type BackendSearchCapability,
+  type FacetBucket,
+  SearchQueryError,
+  type SearchRequest,
+  type SearchResult,
+} from '../backend.js';
+import { facetSizeCapability, limitFacets } from '../facetSize.js';
 import {
   capabilitiesFromFields,
   type FieldDeclarations,
@@ -28,6 +35,8 @@ export type PostgresClient = {
 export type PostgresBackendOptions<Fields extends FieldDeclarations> = {
   prisma: PostgresClient;
   fields: Fields;
+  /** Facet value limit for `string` facets. Default: every Facet value */
+  facetSize?: { default: number; max: number };
 };
 
 const WEIGHT_LABELS = ['D', 'C', 'B', 'A'];
@@ -38,8 +47,12 @@ const WEIGHT_LABELS = ['D', 'C', 'B', 'A'];
 export const PostgresBackend = <const Fields extends FieldDeclarations>({
   prisma,
   fields,
+  facetSize,
 }: PostgresBackendOptions<Fields>) => {
-  const capabilities = capabilitiesFromFields(fields);
+  const capabilities: BackendSearchCapability = {
+    ...capabilitiesFromFields(fields),
+    ...facetSizeCapability(facetSize),
+  };
   const { basic, facets } = resolveFields(fields);
   const textFields = Object.keys(fields).filter((name) => fields[name].type === 'text');
 
@@ -58,10 +71,15 @@ export const PostgresBackend = <const Fields extends FieldDeclarations>({
     FROM unnest(${textFields}::text[]) AS field, unnest(to_tsvector(${TEXT_SEARCH_CONFIG}, docs."values" -> field))
   )`;
 
-  const facetBuckets = facets.map(
-    ({ name, type, size }) =>
-      sql`jsonb_build_object(${name}::text, ${type === 'date' ? yearBuckets(name) : valueBuckets(name, size)})`,
-  );
+  const facetBuckets = ({ facetSizes = {} }: SearchRequest) =>
+    facets.map(({ name, type }) => {
+      const buckets =
+        type === 'date'
+          ? yearBuckets(name)
+          : valueBuckets(name, Object.hasOwn(facetSizes, name) ? facetSizes[name] + 1 : null);
+
+      return sql`jsonb_build_object(${name}::text, ${buckets})`;
+    });
 
   const queryFor = (request: SearchRequest) => {
     if (request.searchType === 'advanced') {
@@ -100,7 +118,9 @@ export const PostgresBackend = <const Fields extends FieldDeclarations>({
               order === 'asc' ? sql`ASC NULLS LAST` : sql`DESC NULLS LAST`,
             ];
       const [result] = await asQueryErrors(
-        prisma.$queryRaw<(Pick<SearchResult, 'total' | 'facets' | 'geohashGrid'> & { hits: string[] })[]>(sql`
+        prisma.$queryRaw<
+          (Pick<SearchResult, 'total' | 'geohashGrid'> & { hits: string[]; facets: Record<string, FacetBucket[]> })[]
+        >(sql`
         WITH matched AS (
           SELECT search.id, search."values", search.geohash, ${key} AS key
           FROM entity_search AS search
@@ -117,7 +137,7 @@ export const PostgresBackend = <const Fields extends FieldDeclarations>({
               LIMIT ${request.limit}::int OFFSET ${request.offset}::int
             ) AS page
           ) AS hits,
-          ${join([sql`'{}'::jsonb`, ...facetBuckets], ' || ')} AS facets,
+          ${join([sql`'{}'::jsonb`, ...facetBuckets(request)], ' || ')} AS facets,
           ${geohashPrecision === undefined ? sql`NULL` : geohashGrid(geohashPrecision)} AS "geohashGrid"
       `),
       );
@@ -125,7 +145,7 @@ export const PostgresBackend = <const Fields extends FieldDeclarations>({
       return {
         total: result.total,
         hits: result.hits.map((id) => ({ id })),
-        facets: result.facets,
+        ...limitFacets(result.facets, request.facetSizes),
         ...(result.geohashGrid && { geohashGrid: result.geohashGrid }),
       };
     },

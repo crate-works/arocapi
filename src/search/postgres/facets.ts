@@ -2,9 +2,9 @@ import { sqltag as sql } from '@prisma/client/runtime/client';
 import { fieldValue, valuesOf } from './values.js';
 
 /**
- * A facet's buckets over the `matched` rows: the `size` commonest values, most matches first
+ * A facet's buckets over the `matched` rows: the `size` commonest values (every value when null), most matches first
  */
-export const valueBuckets = (name: string, size: number) => sql`(
+export const valueBuckets = (name: string, size: number | null) => sql`(
   SELECT coalesce(jsonb_agg(
     jsonb_build_object('name', bucket.name, 'count', bucket.count) ORDER BY bucket.count DESC, bucket.name COLLATE "C"
   ), '[]')

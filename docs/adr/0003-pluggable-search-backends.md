@@ -56,6 +56,11 @@ itself honestly.
   keys, undeclared sorts and ranges on string or boolean filters with a 400
   `VALIDATION_ERROR`, splits filters into exact terms or ranges, converts date
   bounds to UTC instants and handles paging.
+- When the backend declares `facetSize`, arocapi validates the request's
+  `facetSize` against it (400 for an undeclared or non-`string` facet, or a
+  size outside 1 to `max`), resolves each `string` facet's size into
+  `facetSizes`, and always sends `incompleteFacets`. Backends never apply
+  defaults. `limit: 0` is valid: no hits, but the total and facets.
 - The backend searches and returns ordered hit ids with the spec's
   `searchExtra`, an exact `total`, and spec-shaped `facets` and `geohashGrid`.
   It applies the request's `visibility` to the hits, the total and the facets
@@ -72,7 +77,8 @@ itself honestly.
 - The reference backends take a `fields` option: a map of field name to
   `{ type, label?, …roles }`. Types are `text`, `keyword`, `date`, `number`,
   `boolean` and `geo`; roles are `basic`, `advanced`, `filter`, `facet` and
-  `sort`. `facet` implies `filter`.
+  `sort`. `facet` is `true` or absent, and implies `filter`; a declaration
+  with a facet size throws.
 - Every `text` field is in basic search unless `basic: false`, with a
   `weight` of 1–4 (default 1). The other roles are opt-in, so no field is
   searchable in an advanced query unless declared. A field with no role is
@@ -82,8 +88,11 @@ itself honestly.
 - The contract's `capabilities` is shaped like `/capabilities` (`filters`,
   `facets`, `sorts`, `searchTypes`, `geo`), and arocapi validates requests
   from it alone. The exported `capabilitiesFromFields(fields)` derives it, and
-  a custom backend may write it directly. Weights, facet sizes and text vs
-  keyword stay out of the contract.
+  a custom backend may write it directly. Weights and text vs keyword stay
+  out of the contract. Facet value limits are in it, as the optional
+  `facetSize: { default, max }` for `string` facets; absent, every facet
+  returns every Facet value. Facet sizes are a backend option, not a field
+  declaration: one limit per backend, which clients raise per request.
 - `basic` search is required of every backend; `advanced` and `geo` are
   optional. At most one `geo` field is allowed, holding a single
   `{ lat, lng }`.

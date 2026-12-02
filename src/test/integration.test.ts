@@ -1039,10 +1039,11 @@ describe.each(['OpenSearchBackend', 'PostgresBackend'] as const)('Integration Te
 
   if (backend === 'OpenSearchBackend') {
     describeSearchBackendContract(backend, {
-      create: (fields) =>
+      create: (fields, options) =>
         OpenSearchBackend({
           client: getTestOpenSearch(),
           fields,
+          ...options,
           indexName: 'search-contract-test',
           refresh: true,
         }),
@@ -1053,7 +1054,7 @@ describe.each(['OpenSearchBackend', 'PostgresBackend'] as const)('Integration Te
     });
   } else {
     describeSearchBackendContract(backend, {
-      create: (fields) => PostgresBackend({ prisma: getTestPrisma(), fields }),
+      create: (fields, options) => PostgresBackend({ prisma: getTestPrisma(), fields, ...options }),
       prepare: async () => {
         await getTestPrisma().entitySearch.deleteMany({});
       },

@@ -22,7 +22,7 @@ afterAll(async () => {
 });
 
 describeSearchBackendWrites('OpenSearchBackend', {
-  create: (fields) => OpenSearchBackend({ client, fields, indexName, refresh: true }),
+  create: (fields, options) => OpenSearchBackend({ client, fields, ...options, indexName, refresh: true }),
   prepare: async (backend) => {
     await dropIndex();
     await backend.createIndex();

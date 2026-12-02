@@ -8,7 +8,7 @@ import { buildTestApp, createTestEntities } from '../integration.setup.js';
 
 export type SearchBackendContractHarness<Backend extends SearchBackend = SearchBackend> = {
   /** Call the backend's factory */
-  create: (fields: FieldDeclarations) => Backend;
+  create: (fields: FieldDeclarations, options?: { facetSize?: { default: number; max: number } }) => Backend;
   /** Make the backend ready to index, starting from nothing stored */
   prepare: (backend: Backend) => Promise<void>;
 };
@@ -19,7 +19,7 @@ const fields = {
   inLanguage: { type: 'keyword', facet: true, label: 'Language' },
   open: { type: 'boolean', facet: true },
   pages: { type: 'number', filter: true, sort: true },
-  region: { type: 'text', basic: false, facet: { size: 2 } },
+  region: { type: 'text', basic: false, facet: true },
   secret: { type: 'keyword' },
 } satisfies FieldDeclarations;
 
@@ -45,6 +45,7 @@ type SearchBody = {
   total: number;
   entities: { id: string }[];
   facets: Record<string, { name: string; count: number }[]>;
+  incompleteFacets?: string[];
 };
 
 /**
@@ -57,8 +58,12 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
   describe(`${name} search contract`, () => {
     let app: FastifyInstance;
 
-    const load = async (fieldsToDeclare: FieldDeclarations, docsToIndex: SearchDocument[]) => {
-      const backend = harness.create(fieldsToDeclare);
+    const load = async (
+      fieldsToDeclare: FieldDeclarations,
+      docsToIndex: SearchDocument[],
+      options?: Parameters<typeof harness.create>[1],
+    ) => {
+      const backend = harness.create(fieldsToDeclare, options);
       await harness.prepare(backend);
       await createTestEntities(docsToIndex.map((doc) => ({ id: doc.id, name: String(doc.name ?? doc.id) })));
       await backend.index(docsToIndex);
@@ -151,7 +156,7 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
         expect(body.entities.map((entity) => entity.id).sort()).toEqual(expected.map(id));
       });
 
-      it('names facet buckets by value and orders them by count, then name, up to the facet size', async () => {
+      it('names facet buckets by value and orders them by count, then name', async () => {
         const { facets } = await search({ query: '' });
 
         expect(facets).toEqual({
@@ -167,6 +172,7 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
           region: [
             { name: 'Central Australia', count: 3 },
             { name: 'Arnhem Land', count: 1 },
+            { name: 'Pacific', count: 1 },
           ],
         });
       });
@@ -659,6 +665,93 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
 
         expect(response.statusCode).toBe(422);
         expect(response.json<StandardErrorResponse>().error.code).toBe('VALIDATION_ERROR');
+      });
+    });
+
+    describe('facet value limits', () => {
+      const limitFields = {
+        tags: { type: 'keyword', facet: true },
+        kind: { type: 'text', basic: false, facet: true },
+        open: { type: 'boolean', facet: true },
+        created: { type: 'date', facet: true },
+      } satisfies FieldDeclarations;
+
+      const limitDocs: SearchDocument<typeof limitFields>[] = [
+        { id: id(1), tags: ['a', 'b', 'c', 'd'], kind: 'item', open: true, created: '2001' },
+        { id: id(2), tags: ['a', 'b', 'c'], kind: 'item', open: false, created: '2002' },
+        { id: id(3), tags: ['a', 'b'], kind: 'item', open: true },
+        { id: id(4), tags: 'a' },
+      ];
+
+      const facetSize = { default: 1, max: 4 };
+
+      it('publishes the facetSize option in capabilities', async () => {
+        await load(limitFields, limitDocs, { facetSize });
+
+        const response = await app.inject({ method: 'GET', url: '/capabilities' });
+
+        expect(response.json().search.facetSize).toEqual({ default: 1, max: 4 });
+      });
+
+      it('limits string facets to the default size, listing the incomplete ones', async () => {
+        await load(limitFields, limitDocs, { facetSize });
+
+        const body = await search({ query: '' });
+
+        expect(body.facets).toEqual({
+          tags: [{ name: 'a', count: 4 }],
+          kind: [{ name: 'item', count: 3 }],
+          open: [
+            { name: 'true', count: 2 },
+            { name: 'false', count: 1 },
+          ],
+          created: [
+            { name: '2001', count: 1 },
+            { name: '2002', count: 1 },
+          ],
+        });
+        expect(body.incompleteFacets).toEqual(['tags']);
+      });
+
+      it.each([
+        [3, ['a', 'b', 'c'], ['tags']],
+        [4, ['a', 'b', 'c', 'd'], []],
+      ])('raises one facet to the requested size %i', async (size, names, incomplete) => {
+        await load(limitFields, limitDocs, { facetSize });
+
+        const body = await search({ query: '', facetSize: { tags: size } });
+
+        expect(body.facets.tags.map(({ name }) => name)).toEqual(names);
+        expect(body.facets.kind).toEqual([{ name: 'item', count: 3 }]);
+        expect(body.incompleteFacets).toEqual(incomplete);
+      });
+
+      it('returns every Facet value when no facetSize is declared', async () => {
+        await load(limitFields, limitDocs);
+
+        const body = await search({ query: '' });
+
+        expect(body.facets.tags).toEqual([
+          { name: 'a', count: 4 },
+          { name: 'b', count: 3 },
+          { name: 'c', count: 2 },
+          { name: 'd', count: 1 },
+        ]);
+        expect(body).not.toHaveProperty('incompleteFacets');
+      });
+
+      it('returns no entities for limit 0, with the total and Facets', async () => {
+        await load(limitFields, limitDocs, { facetSize });
+
+        const body = await search({ query: '', filters: { open: ['true'] }, limit: 0, facetSize: { tags: 2 } });
+
+        expect(body.entities).toEqual([]);
+        expect(body.total).toBe(2);
+        expect(body.facets.tags).toEqual([
+          { name: 'a', count: 2 },
+          { name: 'b', count: 2 },
+        ]);
+        expect(body.incompleteFacets).toEqual(['tags']);
       });
     });
   });

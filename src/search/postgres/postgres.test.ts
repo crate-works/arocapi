@@ -41,7 +41,7 @@ const readRow = async (id: string) => {
 };
 
 describeSearchBackendWrites('PostgresBackend', {
-  create: (fields) => PostgresBackend({ prisma, fields }),
+  create: (fields, options) => PostgresBackend({ prisma, fields, ...options }),
   prepare: () => reset(['http://example.com/1', 'http://example.com/2', 'http://example.com/bad']),
   read: async (id) => {
     const row = await readRow(id);

@@ -11,8 +11,8 @@ export type FieldDeclaration = {
   basic?: boolean;
   advanced?: boolean;
   filter?: boolean;
-  /** Implies `filter`. Default size 20 */
-  facet?: boolean | { size: number };
+  /** Implies `filter`. The backend's `facetSize` option limits its Facet values */
+  facet?: boolean;
   sort?: boolean;
 };
 
@@ -48,8 +48,8 @@ const checkDeclaration = (name: string, declaration: FieldDeclaration) => {
   if (weight !== undefined && (type !== 'text' || !isPositiveInteger(weight) || weight > 4)) {
     return 'has a bad weight: only a text field has one, from 1 to 4';
   }
-  if (typeof facet === 'object' && !isPositiveInteger(facet.size)) {
-    return 'has a bad facet size: it must be a positive integer';
+  if (typeof facet === 'object') {
+    return "sets a facet size, which is now the search backend's facetSize option";
   }
   if (facet && type === 'number') {
     return "is a number field, which can't be a facet";
@@ -118,8 +118,6 @@ export const capabilitiesFromFields = (fields: FieldDeclarations): BackendSearch
   };
 };
 
-const DEFAULT_FACET_SIZE = 20;
-
 export const isBasic = ({ type, basic }: FieldDeclaration) => (type === 'text' ? basic !== false : Boolean(basic));
 
 /**
@@ -132,13 +130,7 @@ export const resolveFields = (fields: FieldDeclarations) => {
     basic: declared
       .filter(([, declaration]) => isBasic(declaration))
       .map(([name, { type, weight = 1 }]) => ({ name, type, weight })),
-    facets: declared
-      .filter(([, { facet }]) => facet)
-      .map(([name, { type, facet }]) => ({
-        name,
-        type,
-        size: typeof facet === 'object' ? facet.size : DEFAULT_FACET_SIZE,
-      })),
+    facets: declared.filter(([, { facet }]) => facet).map(([name, { type }]) => ({ name, type })),
     geoField: declared.find(([, { type }]) => type === 'geo')?.[0],
   };
 };

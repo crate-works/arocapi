@@ -4,6 +4,7 @@ import type { SortOrder } from '@opensearch-project/opensearch/api/_types/_commo
 import type { QueryContainer } from '@opensearch-project/opensearch/api/_types/_common.query_dsl.js';
 import type { Search_RequestBody, Search_Response } from '@opensearch-project/opensearch/api/index.js';
 import {
+  type BackendSearchCapability,
   type BoundingBox,
   type FacetBucket,
   GEOHASH_GRID_CELLS,
@@ -11,6 +12,7 @@ import {
   type SearchRequest,
   type SearchResult,
 } from '../backend.js';
+import { facetSizeCapability, limitFacets } from '../facetSize.js';
 import {
   capabilitiesFromFields,
   type FieldDeclaration,
@@ -32,6 +34,8 @@ export type OpenSearchBackendOptions<Fields extends FieldDeclarations> = {
   indexName?: string;
   /** Passed to each bulk `index` and `remove`. Default `false` */
   refresh?: boolean | 'wait_for';
+  /** Facet value limit for `string` facets. Default: every Facet value */
+  facetSize?: { default: number; max: number };
 };
 
 // A keyword term is limited to 32766 bytes, up to 4 per character
@@ -52,6 +56,9 @@ const mappingFor = (declaration: FieldDeclaration) => {
 };
 
 const FACET_ORDER: Record<string, SortOrder>[] = [{ _count: 'desc' }, { _key: 'asc' }];
+
+// A terms aggregation needs a size; OpenSearch's default search.max_buckets caps an unlimited facet anyway
+const EVERY_FACET_VALUE = 65_535;
 
 type TermsBucket = { key: string | number; key_as_string?: string; doc_count: number };
 
@@ -76,8 +83,12 @@ export const OpenSearchBackend = <const Fields extends FieldDeclarations>({
   fields,
   indexName = 'entities',
   refresh = false,
+  facetSize,
 }: OpenSearchBackendOptions<Fields>) => {
-  const capabilities = capabilitiesFromFields(fields);
+  const capabilities: BackendSearchCapability = {
+    ...capabilitiesFromFields(fields),
+    ...facetSizeCapability(facetSize),
+  };
   const { basic, facets, geoField } = resolveFields(fields);
 
   const exactField = (name: string) => (fields[name]?.type === 'text' ? `${name}.exact` : name);
@@ -120,29 +131,30 @@ export const OpenSearchBackend = <const Fields extends FieldDeclarations>({
     { id: { order: 'asc' } },
   ];
 
-  const aggregations: Search_RequestBody['aggs'] = Object.fromEntries(
-    facets.map(({ name, type, size }) => [
-      name,
-      type === 'date'
-        ? {
-            date_histogram: {
-              field: name,
-              calendar_interval: 'year',
-              format: 'yyyy',
-              time_zone: 'UTC',
-              min_doc_count: 1,
-              order: { _key: 'asc' },
+  const aggregationsFor = ({ facetSizes = {} }: SearchRequest): Search_RequestBody['aggs'] =>
+    Object.fromEntries(
+      facets.map(({ name, type }) => [
+        name,
+        type === 'date'
+          ? {
+              date_histogram: {
+                field: name,
+                calendar_interval: 'year',
+                format: 'yyyy',
+                time_zone: 'UTC',
+                min_doc_count: 1,
+                order: { _key: 'asc' },
+              },
+            }
+          : {
+              terms: {
+                field: exactField(name),
+                size: Object.hasOwn(facetSizes, name) ? facetSizes[name] + 1 : EVERY_FACET_VALUE,
+                order: FACET_ORDER,
+              },
             },
-          }
-        : {
-            terms: {
-              field: exactField(name),
-              size,
-              order: FACET_ORDER,
-            },
-          },
-    ]),
-  );
+      ]),
+    );
 
   const properties: Record<string, object> = {
     id: { type: 'keyword' },
@@ -189,7 +201,7 @@ export const OpenSearchBackend = <const Fields extends FieldDeclarations>({
           index: indexName,
           body: {
             query: { bool: { must: [queryFor(request)], filter } },
-            aggs: { ...aggregations, ...geohashGrid },
+            aggs: { ...aggregationsFor(request), ...geohashGrid },
             highlight,
             sort: sortFor(request),
             from: request.offset,
@@ -219,16 +231,19 @@ export const OpenSearchBackend = <const Fields extends FieldDeclarations>({
 
           return { id: _id as string, ...(Object.keys(searchExtra).length > 0 && { searchExtra }) };
         }),
-        facets: Object.fromEntries(
-          facets.map(({ name }) => [
-            name,
-            (buckets[name] as { buckets: TermsBucket[] }).buckets.map(
-              ({ key, key_as_string, doc_count }): FacetBucket => ({
-                name: key_as_string ?? String(key),
-                count: doc_count,
-              }),
-            ),
-          ]),
+        ...limitFacets(
+          Object.fromEntries(
+            facets.map(({ name }) => [
+              name,
+              (buckets[name] as { buckets: TermsBucket[] }).buckets.map(
+                ({ key, key_as_string, doc_count }): FacetBucket => ({
+                  name: key_as_string ?? String(key),
+                  count: doc_count,
+                }),
+              ),
+            ]),
+          ),
+          request.facetSizes,
         ),
         ...(GEOHASH_GRID in buckets && {
           geohashGrid: Object.fromEntries(

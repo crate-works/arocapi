@@ -8,7 +8,7 @@ type WriteBackend = {
 
 export type SearchBackendWriteHarness<Backend extends WriteBackend = WriteBackend> = {
   /** Call the backend's factory */
-  create: (fields: FieldDeclarations) => Backend;
+  create: (fields: FieldDeclarations, options?: { facetSize?: { default: number; max: number } }) => Backend;
   /** Make the backend ready to index, starting from nothing stored */
   prepare: (backend: Backend) => Promise<void>;
   /** The stored search document, with dates as `toISOString()` strings, or undefined if there is none */
@@ -74,12 +74,23 @@ export const describeSearchBackendWrites = <Backend extends WriteBackend>(
         expect(() => harness.create({ code: { type: 'keyword', weight: 2 } })).toThrow('"code"');
       });
 
-      it.each([0, -1, 2.5])('rejects the facet size %j', (size) => {
-        expect(() => harness.create({ language: { type: 'keyword', facet: { size } } })).toThrow('"language"');
+      it('rejects a facet size, pointing to the facetSize option', () => {
+        const facet = { size: 20 } as unknown as true;
+
+        expect(() => harness.create({ language: { type: 'keyword', facet } })).toThrow(/"language".*facetSize/);
       });
 
-      it('accepts a large facet size', () => {
-        expect(() => harness.create({ language: { type: 'keyword', facet: { size: 5000 } } })).not.toThrow();
+      it.each([
+        { default: 0, max: 10 },
+        { default: 1.5, max: 10 },
+        { default: 10, max: 5 },
+        { default: 10, max: 20.5 },
+      ])('rejects the facetSize option %j', (facetSize) => {
+        expect(() => harness.create(fields, { facetSize })).toThrow('facetSize');
+      });
+
+      it('accepts a facetSize option with max equal to default', () => {
+        expect(() => harness.create(fields, { facetSize: { default: 20, max: 20 } })).not.toThrow();
       });
 
       it('rejects an unknown type', () => {
