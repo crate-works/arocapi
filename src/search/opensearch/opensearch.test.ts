@@ -142,17 +142,17 @@ describe('OpenSearchBackend', () => {
       expect(await settingsOf()).toMatchObject({ 'index.number_of_replicas': '0', 'index.refresh_interval': '5s' });
     });
 
-    it('throws, naming both values, when the max_result_window differs from the maxResultWindow', async () => {
+    it('throws, naming both values, when the max_result_window is smaller than the maxResultWindow', async () => {
       await OpenSearchBackend({ client, fields, indexName }).createIndex();
 
       const wider = OpenSearchBackend({ client, fields, indexName, indexSettings: { max_result_window: 50_000 } });
 
-      await expect(wider.createIndex()).rejects.toThrow(`Index "${indexName}"`);
-      await expect(wider.createIndex()).rejects.toThrow('10000');
-      await expect(wider.createIndex()).rejects.toThrow('50000');
+      await expect(wider.createIndex()).rejects.toThrow(
+        `Index "${indexName}" exists with a max_result_window of 10000, smaller than the declared maxResultWindow of 50000`,
+      );
     });
 
-    it('throws when an index created with a max_result_window is used with the default', async () => {
+    it('accepts an existing index whose max_result_window is larger than the maxResultWindow', async () => {
       await OpenSearchBackend({
         client,
         fields,
@@ -160,9 +160,7 @@ describe('OpenSearchBackend', () => {
         indexSettings: { max_result_window: 50_000 },
       }).createIndex();
 
-      await expect(OpenSearchBackend({ client, fields, indexName }).createIndex()).rejects.toThrow(
-        /50000.*10000|10000.*50000/,
-      );
+      await expect(OpenSearchBackend({ client, fields, indexName }).createIndex()).resolves.toBeUndefined();
     });
   });
 
@@ -221,6 +219,16 @@ describe('OpenSearchBackend', () => {
       { index: { max_result_window: 50_000 } },
     ])('declares the maxResultWindow from %j', (indexSettings) => {
       expect(OpenSearchBackend({ client, fields, indexSettings }).capabilities.maxResultWindow).toBe(50_000);
+    });
+
+    it.each([
+      { max_result_window: 0 },
+      { max_result_window: -1 },
+      { max_result_window: 1.5 },
+      { max_result_window: 'lots' },
+      { 'index.max_result_window': '' },
+    ])('throws on the max_result_window in %j', (indexSettings) => {
+      expect(() => OpenSearchBackend({ client, fields, indexSettings })).toThrow(/max_result_window.*positive integer/);
     });
   });
 

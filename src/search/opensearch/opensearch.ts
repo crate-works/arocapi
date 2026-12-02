@@ -21,6 +21,7 @@ import {
   type FieldDeclarations,
   type FieldType,
   isBasic,
+  isPositiveInteger,
   MAX_EXACT_LENGTH,
   resolveFields,
   type SearchDocument,
@@ -68,13 +69,19 @@ const mappingFor = (declaration: FieldDeclaration) => {
 
 const DEFAULT_MAX_RESULT_WINDOW = 10_000;
 
-const maxResultWindowOf = (indexSettings: IndexSettings | undefined) =>
-  Number(
+const maxResultWindowOf = (indexSettings: IndexSettings | undefined) => {
+  const setting =
     indexSettings?.max_result_window ??
-      indexSettings?.['index.max_result_window'] ??
-      indexSettings?.index?.max_result_window ??
-      DEFAULT_MAX_RESULT_WINDOW,
-  );
+    indexSettings?.['index.max_result_window'] ??
+    indexSettings?.index?.max_result_window ??
+    DEFAULT_MAX_RESULT_WINDOW;
+  const maxResultWindow = Number(setting);
+  if (!isPositiveInteger(maxResultWindow)) {
+    throw new Error(`indexSettings has a max_result_window of ${JSON.stringify(setting)}, not a positive integer`);
+  }
+
+  return maxResultWindow;
+};
 
 const FACET_ORDER: Record<string, SortOrder>[] = [{ _count: 'desc' }, { _key: 'asc' }];
 
@@ -113,10 +120,11 @@ export const OpenSearchBackend = <const Fields extends FieldDeclarations>({
   refresh = false,
   facetSize,
 }: OpenSearchBackendOptions<Fields>) => {
+  const maxResultWindow = maxResultWindowOf(indexSettings);
   const capabilities: BackendSearchCapability = {
     ...capabilitiesFromFields(fields),
     facetSize: facetSizeCapability(facetSize),
-    maxResultWindow: maxResultWindowOf(indexSettings),
+    maxResultWindow,
   };
   const { basic, facets, geoField } = resolveFields(fields);
 
@@ -333,7 +341,8 @@ export const OpenSearchBackend = <const Fields extends FieldDeclarations>({
 
     /**
      * Create the index with a mapping built from the field declarations
-     * Does nothing if it exists with that mapping, and throws, naming the field, if it exists with another
+     * Does nothing if it exists with that mapping, and throws, naming the field, if it exists with another, or naming
+     * both values if its max_result_window is smaller than the declared maxResultWindow
      */
     createIndex: async () => {
       const { body: exists } = await client.indices.exists({ index: indexName });
@@ -359,11 +368,11 @@ export const OpenSearchBackend = <const Fields extends FieldDeclarations>({
         );
       }
 
-      const maxResultWindow = Number({ ...defaults, ...settings }['index.max_result_window']);
-      if (maxResultWindow !== capabilities.maxResultWindow) {
+      const indexWindow = Number({ ...defaults, ...settings }['index.max_result_window']);
+      if (indexWindow < maxResultWindow) {
         throw new Error(
-          `Index "${indexName}" exists with a max_result_window of ${maxResultWindow}, ` +
-            `not the declared maxResultWindow of ${capabilities.maxResultWindow}`,
+          `Index "${indexName}" exists with a max_result_window of ${indexWindow}, ` +
+            `smaller than the declared maxResultWindow of ${maxResultWindow}`,
         );
       }
     },

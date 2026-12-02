@@ -90,10 +90,11 @@ mapping, and throws, naming the field, if it exists with another, so a changed d
 Delete the index and index your entities again to apply a change. `index` doesn't check that the entities exist.
 
 `indexSettings` go to OpenSearch unchanged as the new index's `settings`, so you can set replicas, the refresh
-interval or the result window without an index template. arocapi doesn't check them: a setting OpenSearch rejects, or
-one that conflicts with the mapping, fails `createIndex()` with OpenSearch's own error. On an existing index
-`createIndex()` ignores them, so you can change settings on a live index through OpenSearch, except
-`max_result_window`: if the index's differs from the backend's, `createIndex()` throws naming both values.
+interval or the result window without an index template. arocapi checks only that `max_result_window` is a positive
+integer: a setting OpenSearch rejects, or one that conflicts with the mapping, fails `createIndex()` with OpenSearch's
+own error. On an existing index `createIndex()` ignores them, so you can change settings on a live index through
+OpenSearch, except `max_result_window`: if the index's is smaller than the backend's, `createIndex()` throws naming
+both values. A larger one, such as from an index template, is fine.
 
 ```ts
 OpenSearchBackend({

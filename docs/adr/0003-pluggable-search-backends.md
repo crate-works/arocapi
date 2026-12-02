@@ -195,8 +195,9 @@ searchVisibilityFilter: async ({ request }) => {
 - `OpenSearchBackend` takes `indexSettings`, OpenSearch's own index settings,
   passed unchanged when `createIndex()` creates the index and otherwise
   ignored, except that `createIndex()` throws on an existing index whose
-  `max_result_window` differs from the declared `maxResultWindow`. arocapi
-  doesn't validate them; OpenSearch's errors reach the consumer.
+  `max_result_window` is smaller than the declared `maxResultWindow`.
+  arocapi checks only that `max_result_window` is a positive integer;
+  OpenSearch's errors reach the consumer.
 - The Postgres backend's search table, `EntitySearch`, ships in the shared
   `prisma/models` with a relation to `Entity` that cascades on delete. It
   holds the values as JSON, a weighted tsvector over the basic fields and
