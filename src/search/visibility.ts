@@ -93,7 +93,7 @@ export const checkSearchVisibility = (fields: FieldDeclarations, where: unknown)
       return value;
     }
 
-    const stored = storeScalar(type, value);
+    const stored = storeScalar(type === 'labelled' ? 'keyword' : type, value);
     if ('problem' in stored) {
       const problem = type === 'date' ? `must be a Date or ${DATE_FORMS}` : stored.problem;
 

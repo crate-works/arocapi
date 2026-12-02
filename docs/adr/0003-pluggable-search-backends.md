@@ -75,8 +75,8 @@ itself honestly.
 ### Field declarations
 
 - The reference backends take a `fields` option: a map of field name to
-  `{ type, label?, …roles }`. Types are `text`, `keyword`, `date`, `number`,
-  `boolean` and `geo`; roles are `basic`, `advanced`, `filter`, `facet` and
+  `{ type, label?, …roles }`. Types are `text`, `keyword`, `labelled`,
+  `date`, `number`, `boolean` and `geo`; roles are `basic`, `advanced`, `filter`, `facet` and
   `sort`. `facet` is `true` or absent, and implies `filter`; a declaration
   with a facet size throws.
 - Every `text` field is in basic search unless `basic: false`, with a
@@ -92,7 +92,9 @@ itself honestly.
   out of the contract. Facet value limits are in it, as the optional
   `facetSize: { default, max }` for `string` facets; absent, every facet
   returns every Facet value. Facet sizes are a backend option, not a field
-  declaration: one limit per backend, which clients raise per request.
+  declaration: one limit per backend, which clients raise per request. The
+  reference backends always declare it, `{ default: 20, max: 1000 }` unless
+  configured, so no request can ask for an unbounded facet.
 - `basic` search is required of every backend; `advanced` and `geo` are
   optional. At most one `geo` field is allowed, holding a single
   `{ lat, lng }`.
@@ -100,6 +102,12 @@ itself honestly.
   offset is UTC. A `date` facet has one bucket per UTC year, named `"YYYY"`.
   Other facet buckets are named by the value as a string and ordered by
   count, then name. Every declared facet is present in every response.
+- A `labelled` field's values are `{ value, label }`. It is a `string`
+  filter; filters and the search visibility filter match `value`. Its Facet
+  values are `{ name: value, label, count }`, counting entities, with the
+  label most matching entities give the value (ties to the first in code
+  point order), so `FacetBucket` has an optional `label`. OpenSearch stores
+  it `nested`; Postgres keeps the pairs in the search document's JSON.
 - Field names match `^[A-Za-z_][A-Za-z0-9_]*$`; `id` is reserved and
   `relevance` can't be a sort field. The factories throw on a bad declaration.
 

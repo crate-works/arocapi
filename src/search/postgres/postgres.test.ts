@@ -232,6 +232,7 @@ describe('PostgresBackend', () => {
       sorts: {},
       searchTypes: { basic: {} },
       geo: { supported: false },
+      facetSize: { default: 20, max: 1000 },
     });
   });
 });

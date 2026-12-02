@@ -4,6 +4,7 @@ import {
   type BackendSearchCapability,
   capabilitiesFromFields,
   checkSearchVisibility,
+  type FacetBucket,
   type Options,
   type SearchBackend,
   type SearchDocument,
@@ -26,6 +27,7 @@ const fields = {
   pages: { type: 'number' },
   draft: { type: 'boolean' },
   location: { type: 'geo' },
+  collection: { type: 'labelled', facet: true },
 } as const;
 
 export const backend = OpenSearchBackend({ client, fields, indexName: 'catalog' });
@@ -39,6 +41,29 @@ export const doc: SearchDocument<typeof fields> = {
   pages: 12,
   draft: false,
   location: { lat: -33.87, lng: 151.21 },
+  collection: { value: 'arcp://name,AuTS', label: 'Australian Twittersphere' },
+};
+
+// A labelled field takes one { value, label } or an array of them
+export const labelledArray: SearchDocument<typeof fields> = {
+  id: 'http://example.com/1',
+  collection: [
+    { value: 'arcp://name,AuTS', label: 'Australian Twittersphere' },
+    { value: 'arcp://name,NT1', label: 'Nyungar Texts' },
+  ],
+};
+
+export const bareLabelled: SearchDocument<typeof fields> = {
+  id: 'http://example.com/1',
+  // @ts-expect-error a labelled field's value needs a label
+  collection: 'arcp://name,AuTS',
+};
+
+// A Facet value may carry a label
+export const labelledFacetValue: FacetBucket = {
+  name: 'arcp://name,AuTS',
+  label: 'Australian Twittersphere',
+  count: 3,
 };
 
 // Every field may be missing
@@ -112,6 +137,7 @@ export const visibility: SearchVisibilityFilter<typeof fields> = async () => ({
   draft: { not: true },
   id: { notIn: ['http://example.com/hidden'] },
   inLanguage: { in: ['eng'] },
+  collection: { notIn: ['arcp://name,hidden'] },
   name: 'Greeting',
   originatedOn: { gte: '2001', lt: new Date('2010-01-01') },
   pages: null,

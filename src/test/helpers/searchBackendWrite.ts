@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import type { FacetSize } from '../../search/backend.js';
 import type { FieldDeclarations } from '../../search/fields.js';
 
 type WriteBackend = {
@@ -8,7 +9,7 @@ type WriteBackend = {
 
 export type SearchBackendWriteHarness<Backend extends WriteBackend = WriteBackend> = {
   /** Call the backend's factory */
-  create: (fields: FieldDeclarations, options?: { facetSize?: { default: number; max: number } }) => Backend;
+  create: (fields: FieldDeclarations, options?: { facetSize?: FacetSize }) => Backend;
   /** Make the backend ready to index, starting from nothing stored */
   prepare: (backend: Backend) => Promise<void>;
   /** The stored search document, with dates as `toISOString()` strings, or undefined if there is none */
@@ -23,6 +24,8 @@ const fields = {
   pages: { type: 'number' },
   draft: { type: 'boolean' },
   location: { type: 'geo' },
+  licence: { type: 'labelled', filter: true },
+  collection: { type: 'labelled', facet: true },
 } satisfies FieldDeclarations;
 
 /**
@@ -147,6 +150,22 @@ export const describeSearchBackendWrites = <Backend extends WriteBackend>(
         });
       });
 
+      it.each([
+        ['a labelled value', { value: 'cc-by', label: 'CC BY' }],
+        [
+          'an array of labelled values',
+          [
+            { value: 'cc-by', label: 'CC BY' },
+            { value: 'cc-by-sa', label: 'CC BY-SA' },
+          ],
+        ],
+        ['a labelled value and label of 8191 characters', { value: 'v'.repeat(8191), label: 'l'.repeat(8191) }],
+      ])('stores %s as given', async (_case, licence) => {
+        await backend.index([{ id: 'http://example.com/1', licence }]);
+
+        expect(await harness.read('http://example.com/1')).toEqual({ id: 'http://example.com/1', licence });
+      });
+
       it('allows missing fields', async () => {
         await backend.index([{ id: 'http://example.com/1' }]);
 
@@ -232,6 +251,19 @@ export const describeSearchBackendWrites = <Backend extends WriteBackend>(
         ['coordinates that are not an object', { location: 'here' }, 'location'],
         ['several points', { location: [{ lat: 1, lng: 2 }] }, 'location'],
         ['an array in a sort field', { name: ['Greeting'] }, 'name'],
+        ['a labelled value that is a string', { licence: 'cc-by' }, 'licence'],
+        ['a labelled value without a label', { licence: { value: 'cc-by' } }, 'licence'],
+        ['a labelled value with an empty value', { licence: { value: '', label: 'CC BY' } }, 'licence'],
+        ['a labelled value with an empty label', { licence: [{ value: 'cc-by', label: '' }] }, 'licence'],
+        ['a labelled value with a number label', { collection: { value: 'c1', label: 1 } }, 'collection'],
+        ['a labelled value with an extra key', { licence: { value: 'cc-by', label: 'CC BY', url: 'x' } }, 'licence'],
+        ['a null labelled value', { licence: null }, 'licence'],
+        ['a labelled value over 8191 characters', { licence: { value: 'v'.repeat(8192), label: 'CC BY' } }, 'licence'],
+        [
+          'a labelled label over 8191 characters',
+          { collection: { value: 'c1', label: 'l'.repeat(8192) } },
+          'collection',
+        ],
       ])('throws on %s, naming the entity and key', async (_problem, values, key) => {
         await expect(backend.index([{ id: 'http://example.com/bad', ...values }])).rejects.toThrow(
           new RegExp(`"http://example\\.com/bad".*"${key}"`),

@@ -2,18 +2,24 @@ import type { RequestContext } from '../types/context.js';
 import type { GeoPoint, SearchDocument } from './fields.js';
 import type { SearchVisibilityWhere } from './visibility.js';
 
-type Labelled = { label?: string };
+type WithLabel = { label?: string };
+
+/** Facet value limits for `string` facets: the size a request gets by default, and the most it may ask for */
+export type FacetSize = { default: number; max: number };
+
+/** Facet name → how many Facet values it gets */
+export type FacetSizes = Record<string, number>;
 
 /**
  * What a search backend publishes in `/capabilities` and arocapi validates requests against
  */
 export type BackendSearchCapability = {
-  filters: Record<string, Labelled & { type: 'string' | 'date' | 'number' | 'boolean' }>;
-  facets: Record<string, Labelled>;
+  filters: Record<string, WithLabel & { type: 'string' | 'date' | 'number' | 'boolean' }>;
+  facets: Record<string, WithLabel>;
   /** Facet value limit for `string` facets; absent means every Facet value is returned */
-  facetSize?: { default: number; max: number };
-  sorts: Record<string, Labelled>;
-  searchTypes: { basic: Record<string, never>; advanced?: { fields: Record<string, Labelled> } };
+  facetSize?: FacetSize;
+  sorts: Record<string, WithLabel>;
+  searchTypes: { basic: Record<string, never>; advanced?: { fields: Record<string, WithLabel> } };
   geo: { supported: boolean };
   /** The largest `offset + limit` the backend serves; absent means no limit */
   maxResultWindow?: number;
@@ -50,7 +56,7 @@ export type SearchRequest = SearchQuery & {
   boundingBox?: BoundingBox;
   geohashPrecision?: number;
   /** Every declared `string` facet's resolved size, present only when the backend declares `facetSize` */
-  facetSizes?: Record<string, number>;
+  facetSizes?: FacetSizes;
   /** 0 for facets and total only */
   limit: number;
   offset: number;
@@ -63,7 +69,8 @@ export type SearchRequest = SearchQuery & {
 
 export type SearchExtra = { score?: number; highlight?: Record<string, string[]> };
 
-export type FacetBucket = { name: string; count: number };
+/** A Facet value: `name` is what a filter matches; a client shows `label` when present */
+export type FacetBucket = { name: string; label?: string; count: number };
 
 /** The most geohash cells a reference backend returns: those with the most hits */
 export const GEOHASH_GRID_CELLS = 10_000;

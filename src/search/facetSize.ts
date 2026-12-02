@@ -1,22 +1,19 @@
-import type { BackendSearchCapability, FacetBucket } from './backend.js';
+import type { BackendSearchCapability, FacetBucket, FacetSize, FacetSizes } from './backend.js';
+import { isPositiveInteger } from './fields.js';
 import type { Violation } from './requestFilters.js';
 
-type FacetSize = BackendSearchCapability['facetSize'];
-
-const isPositiveInteger = (value: unknown) => Number.isInteger(value) && (value as number) > 0;
+const DEFAULT_FACET_SIZE: FacetSize = { default: 20, max: 1000 };
 
 /**
- * A reference backend's `facetSize` capability from its option, throwing on a bad one
+ * A reference backend's `facetSize` capability from its option, the built-in facet size when omitted, throwing on a
+ * bad one
  */
-export const facetSizeCapability = (facetSize: FacetSize): { facetSize?: FacetSize } => {
-  if (facetSize === undefined) {
-    return {};
-  }
+export const facetSizeCapability = (facetSize: FacetSize = DEFAULT_FACET_SIZE): FacetSize => {
   if (!isPositiveInteger(facetSize.default) || !isPositiveInteger(facetSize.max) || facetSize.max < facetSize.default) {
     throw new Error('facetSize needs default and max as positive integers, with max at least default');
   }
 
-  return { facetSize: { default: facetSize.default, max: facetSize.max } };
+  return { default: facetSize.default, max: facetSize.max };
 };
 
 const isStringFacet = ({ facets, filters }: BackendSearchCapability, name: string) =>
@@ -27,7 +24,7 @@ const isStringFacet = ({ facets, filters }: BackendSearchCapability, name: strin
  */
 export const facetSizeViolations = (
   capabilities: BackendSearchCapability,
-  requested: Record<string, number> | undefined,
+  requested: FacetSizes | undefined,
 ): Violation[] => {
   if (requested === undefined) {
     return [];
@@ -52,29 +49,39 @@ export const facetSizeViolations = (
 };
 
 /**
- * Each `string` facet's size: the requested one, else the default; undefined when the backend declares no `facetSize`
+ * A resolver of each `string` facet's size: the requested one, else the default; undefined when the backend declares
+ * no `facetSize`
  */
-export const resolveFacetSizes = (capabilities: BackendSearchCapability, requested: Record<string, number> = {}) => {
+export const facetSizeResolver = (capabilities: BackendSearchCapability) => {
   const { facetSize } = capabilities;
-  if (!facetSize) {
-    return undefined;
-  }
+  const stringFacets = Object.keys(capabilities.facets).filter((name) => isStringFacet(capabilities, name));
 
-  return Object.fromEntries(
-    Object.keys(capabilities.facets)
-      .filter((name) => isStringFacet(capabilities, name))
-      .map((name) => [name, Object.hasOwn(requested, name) ? requested[name] : facetSize.default]),
-  );
+  return (requested: FacetSizes = {}) =>
+    facetSize &&
+    Object.fromEntries(
+      stringFacets.map((name) => [name, Object.hasOwn(requested, name) ? requested[name] : facetSize.default]),
+    );
+};
+
+const sizeOf = (facetSizes: FacetSizes = {}, name: string) =>
+  Object.hasOwn(facetSizes, name) ? facetSizes[name] : undefined;
+
+/**
+ * How many Facet values a backend fetches for a facet: one past its size, so `limitFacets` can tell it had more;
+ * undefined, for every value, when it has no size
+ */
+export const facetFetchSize = (facetSizes: FacetSizes | undefined, name: string) => {
+  const size = sizeOf(facetSizes, name);
+
+  return size === undefined ? undefined : size + 1;
 };
 
 /**
  * Cut each facet to its size, given Facet values fetched up to one past it, listing the facets that had more
  */
-export const limitFacets = (facets: Record<string, FacetBucket[]>, facetSizes: Record<string, number> = {}) => {
-  const sizeOf = (name: string) => (Object.hasOwn(facetSizes, name) ? facetSizes[name] : undefined);
-
-  return {
-    facets: Object.fromEntries(Object.entries(facets).map(([name, buckets]) => [name, buckets.slice(0, sizeOf(name))])),
-    incompleteFacets: Object.keys(facets).filter((name) => facets[name].length > (sizeOf(name) ?? Infinity)),
-  };
-};
+export const limitFacets = (facets: Record<string, FacetBucket[]>, facetSizes?: FacetSizes) => ({
+  facets: Object.fromEntries(
+    Object.entries(facets).map(([name, buckets]) => [name, buckets.slice(0, sizeOf(facetSizes, name))]),
+  ),
+  incompleteFacets: Object.keys(facets).filter((name) => facets[name].length > (sizeOf(facetSizes, name) ?? Infinity)),
+});

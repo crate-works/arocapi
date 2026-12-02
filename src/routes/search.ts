@@ -10,7 +10,7 @@ import {
   type SearchRequest,
   type SearchResult,
 } from '../search/backend.js';
-import { facetSizeViolations, resolveFacetSizes } from '../search/facetSize.js';
+import { facetSizeResolver, facetSizeViolations } from '../search/facetSize.js';
 import {
   boundingBoxSchema,
   filterValueSchema,
@@ -70,6 +70,7 @@ const search: FastifyPluginAsync<SearchRouteOptions> = async (fastify, opts) => 
   } = opts;
   const { capabilities } = backend;
   const noFacets = Object.fromEntries(Object.keys(capabilities.facets).map((name) => [name, []]));
+  const resolveFacetSizes = facetSizeResolver(capabilities);
 
   const violations = ({ searchType, sort, offset, limit }: SearchParams) => {
     const found: Violation[] = [];
@@ -110,7 +111,7 @@ const search: FastifyPluginAsync<SearchRouteOptions> = async (fastify, opts) => 
       }
 
       const { searchType, query, filters: _, facetSize, boundingBox, geohashPrecision, ...paging } = request.body;
-      const facetSizes = resolveFacetSizes(capabilities, facetSize);
+      const facetSizes = resolveFacetSizes(facetSize);
 
       const searchQuery = normaliseQuery(searchType, query, capabilities.searchTypes.advanced?.fields ?? {});
       if ('problem' in searchQuery) {

@@ -29,7 +29,7 @@ documents you index.
 
 | Key      | Type                       | Default                     | Purpose                                                    |
 | -------- | -------------------------- | --------------------------- | ---------------------------------------------------------- |
-| `type`   | `text`, `keyword`, `date`, `number`, `boolean`, `geo` | none, required | How values are stored and matched.        |
+| `type`   | `text`, `keyword`, `labelled`, `date`, `number`, `boolean`, `geo` | none, required | How values are stored and matched. See [Labelled fields](#labelled-fields). |
 | `label`  | string                     | none                        | Published wherever the field is, for clients to show.      |
 | `weight` | integer, 1 to 4            | `1`                         | `text` only: how much a basic-search match in it counts.   |
 | `basic`  | boolean                    | `true` for `text`, otherwise `false` | Searched by a basic query. `text` and `keyword` only. |
@@ -56,6 +56,7 @@ document.
 | Type      | Values                                                                                     |
 | --------- | ------------------------------------------------------------------------------------------ |
 | `text`, `keyword` | strings                                                                            |
+| `labelled` | `{ value, label }`, both non-empty strings of at most 8191 characters                    |
 | `date`    | `YYYY`, `YYYY-MM`, `YYYY-MM-DD` or RFC 3339 strings, stored as their first UTC instant; a date-time with no offset is UTC |
 | `number`  | finite numbers                                                                             |
 | `boolean` | `true` or `false`                                                                          |
@@ -82,7 +83,7 @@ Import it from `arocapi/search/opensearch`. It needs `@opensearch-project/opense
 | `indexName` | no       | string                                 | `entities` | Lets several repositories share a cluster. |
 | `indexSettings` | no   | `IndexSettings` from `@opensearch-project/opensearch` | none | OpenSearch's own index settings, used when `createIndex()` creates the index. |
 | `refresh`   | no       | `boolean` or `'wait_for'`              | `false`    | OpenSearch's `refresh` on each `index` and `remove`. |
-| `facetSize` | no       | `{ default, max }`                     | none       | See [Facet value limits](#facet-value-limits). |
+| `facetSize` | no       | `{ default, max }`                     | `{ default: 20, max: 1000 }` | See [Facet value limits](#facet-value-limits). |
 
 `createIndex()` creates the index with a mapping built from `fields`. It does nothing if the index exists with that
 mapping, and throws, naming the field, if it exists with another, so a changed declaration never mis-indexes silently.
@@ -133,7 +134,7 @@ Import it from `arocapi/search/postgres`.
 | -------- | -------- | ------------------ | ------- | -------------------------------------------------------------- |
 | `prisma` | yes      | your Prisma client | none    | Usually the client you pass as `prisma`; it holds the `EntitySearch` table. |
 | `fields` | yes      | field declarations | none    | See [`fields`](#fields).                                       |
-| `facetSize` | no    | `{ default, max }` | none    | See [Facet value limits](#facet-value-limits).                 |
+| `facetSize` | no    | `{ default, max }` | `{ default: 20, max: 1000 }` | See [Facet value limits](#facet-value-limits).                 |
 
 `PostgresBackend` keeps one row per entity in the `EntitySearch` table, which ships in arocapi's `prisma/models` and
 is created by `prisma migrate` with the rest of the schema. It needs no extensions and no `createIndex()`: a changed
@@ -164,19 +165,59 @@ in that field, a quoted phrase needs them in order (`phraseto_tsquery`), a `date
 matching more of the query come first, tie-broken by id, the same order on every page. A value a field can't hold,
 or a query past a Postgres limit such as `max_stack_depth`, is a 422.
 
+## Labelled fields
+
+A `labelled` field holds values that each have a label to show, such as a collection's ID and its name, or a Glottolog
+IRI and the language's name. Filters, Facets and the search visibility filter use the value; clients show the label.
+
+```ts
+const fields = {
+  rootCollection: { type: 'labelled', label: 'Collection', facet: true },
+  inLanguage: { type: 'labelled', label: 'Language', facet: true },
+} as const;
+
+await backend.index([
+  {
+    id: 'arcp://name,AuTS/item1',
+    rootCollection: { value: 'arcp://name,AuTS', label: 'Australian Twittersphere' },
+    inLanguage: [
+      { value: 'https://glottolog.org/resource/languoid/id/stan1293', label: 'English' },
+      { value: 'https://glottolog.org/resource/languoid/id/nyun1247', label: 'Nyungar' },
+    ],
+  },
+]);
+```
+
+- `GET /capabilities` publishes a labelled field as a `string` filter. A filter or search visibility filter matches the
+  value exactly, never the label, so two collections with the same name stay separate and a renamed collection keeps
+  matching saved searches.
+- A Facet value is `{ name, label, count }`: `name` is the value a client sends back as a filter, and `label` is what it
+  shows. `count` is entities, not values: an entity with two languages counts once under each, and one that gives the
+  same value twice counts once. Facet values are ordered by count, then `name`, and [Facet value
+  limits](#facet-value-limits) apply as for any `string` facet.
+- While entities disagree on a value's label, such as during a reindex after a rename, the Facet value shows the label
+  most of the matching entities give it, ties going to the first in code point order.
+- For now a labelled field takes the `filter` and `facet` roles only; `sort`, `advanced` or `basic` throws.
+
+`OpenSearchBackend` stores a labelled field as a `nested` field with `value` and `label` keywords (and a `label.text`
+subfield), filtering with nested queries and counting entities with a `reverse_nested` aggregation. Adding a labelled
+field changes the mapping, so `createIndex()` throws on an existing index: build a new index and index your entities
+into it. `PostgresBackend` keeps the pairs in the search document's JSON and needs nothing but indexing the entities
+again.
+
 ## Facet value limits
 
-Without a `facetSize` option, a reference backend returns every Facet value of every facet. On OpenSearch, a facet
-with more values than the cluster's `search.max_buckets` (65,535 by default) is then a 422, so set `facetSize` for a
-field with many values.
-
-With `facetSize: { default, max }` (positive integers, `max` at least `default`), each `string` facet returns at most
-`default` Facet values, those with the highest counts. `GET /capabilities` publishes it as `search.facetSize`. A
-`boolean` or `date` facet always returns every Facet value.
+A reference backend's `facetSize: { default, max }` option (positive integers, `max` at least `default`) limits each
+`string` facet to at most `default` Facet values, those with the highest counts. Without the option, it is
+`{ default: 20, max: 1000 }`. `GET /capabilities` publishes it as `search.facetSize`. A `boolean` or `date` facet
+always returns every Facet value.
 
 ```ts
 OpenSearchBackend({ client, fields, facetSize: { default: 20, max: 500 } });
 ```
+
+Set a higher `max` to let clients ask for more Facet values. On OpenSearch, keep it below the cluster's
+`search.max_buckets` (65,535 by default), or a large request is a 422.
 
 A client asks for more Facet values of a facet with the request's `facetSize`, a map of facet name to size:
 
@@ -184,10 +225,11 @@ A client asks for more Facet values of a facet with the request's `facetSize`, a
 { "query": "", "limit": 0, "facetSize": { "inLanguage": 500 } }
 ```
 
-Each `string` facet not named gets `default`. A `facetSize` is a 400 `VALIDATION_ERROR` when the backend has no
-`facetSize` option, when a key isn't a declared `string` facet, or when a size is below 1 or above `max`.
+Each `string` facet not named gets `default`. A `facetSize` is a 400 `VALIDATION_ERROR` when the backend declares no
+`facetSize` (only a custom backend can leave it out), when a key isn't a declared `string` facet, or when a size is
+below 1 or above `max`.
 
-When `facetSize` is set, every response has `incompleteFacets`: the `string` facets with more Facet values than it
+With a reference backend, every response has `incompleteFacets`: the `string` facets with more Facet values than it
 returned, `[]` when none. A client can show "Show more" for those, and fetch them with the same search, `limit: 0`
 and a larger `facetSize`. `limit: 0` returns no entities, but the usual `total` and Facets.
 
@@ -195,8 +237,8 @@ and a larger `facetSize`. `limit: 0` returns no entities, but the usual `total` 
 
 A field declaration no longer takes a size: `facet: { size }` throws, naming the field. Declare `facet: true`, and set
 one `facetSize` on the backend instead. Its `default` applies to every `string` facet, so a field that needed a larger
-size now relies on clients asking for it, up to `max`. A backend without `facetSize` returns every Facet value, where
-it used to return 20.
+size now relies on clients asking for it, up to `max`. Without the option, a facet still returns 20 Facet values by
+default, as before, and clients can ask for up to 1000.
 
 ## Dates
 

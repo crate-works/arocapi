@@ -37,6 +37,7 @@ export type {
   FieldDeclarations,
   FieldType,
   GeoPoint,
+  LabelledValue,
   SearchDocument,
 } from './search/fields.js';
 export { capabilitiesFromFields } from './search/fields.js';

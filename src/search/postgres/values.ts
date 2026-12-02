@@ -1,10 +1,14 @@
 import { type Sql, sqltag as sql } from '@prisma/client/runtime/client';
-import { type FieldType, type Scalar, toWire } from '../fields.js';
+import { type FieldDeclarations, type FieldType, type Scalar, toWire } from '../fields.js';
 
 export const TEXT_SEARCH_CONFIG = sql`'simple'::regconfig`;
 
 /** A JSON path to a field's values in a search row: none when missing, one per array item */
 export const valuesPath = (field: string) => `$."${field}"[*]`;
+
+/** A JSON path to the values filters compare: a labelled field's `value`s */
+export const matchPath = (fields: FieldDeclarations, field: string) =>
+  fields[field]?.type === 'labelled' ? `${valuesPath(field)}."value"` : valuesPath(field);
 
 /**
  * A `FROM` item of a search row's values for a field, as `field.value` text

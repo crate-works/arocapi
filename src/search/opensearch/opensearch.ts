@@ -8,17 +8,20 @@ import {
   type BackendSearchCapability,
   type BoundingBox,
   type FacetBucket,
+  type FacetSize,
   GEOHASH_GRID_CELLS,
   SearchQueryError,
   type SearchRequest,
   type SearchResult,
 } from '../backend.js';
-import { facetSizeCapability, limitFacets } from '../facetSize.js';
+import { facetFetchSize, facetSizeCapability, limitFacets } from '../facetSize.js';
 import {
   capabilitiesFromFields,
   type FieldDeclaration,
   type FieldDeclarations,
+  type FieldType,
   isBasic,
+  MAX_EXACT_LENGTH,
   resolveFields,
   type SearchDocument,
   storeDocuments,
@@ -26,7 +29,7 @@ import {
 import { filtersCondition } from '../requestFilters.js';
 import { checkSearchVisibility } from '../visibility.js';
 import { advancedQueryFor } from './advanced.js';
-import { visibilityQuery } from './visibility.js';
+import { exactField, visibilityQuery } from './visibility.js';
 
 export type OpenSearchBackendOptions<Fields extends FieldDeclarations> = {
   client: Client;
@@ -37,12 +40,11 @@ export type OpenSearchBackendOptions<Fields extends FieldDeclarations> = {
   indexSettings?: IndexSettings;
   /** Passed to each bulk `index` and `remove`. Default `false` */
   refresh?: boolean | 'wait_for';
-  /** Facet value limit for `string` facets. Default: every Facet value */
-  facetSize?: { default: number; max: number };
+  /** Facet value limit for `string` facets. Default: the built-in facet size */
+  facetSize?: FacetSize;
 };
 
-// A keyword term is limited to 32766 bytes, up to 4 per character
-const EXACT_FORM = { exact: { type: 'keyword', ignore_above: 8191 } };
+const EXACT_FORM = { exact: { type: 'keyword', ignore_above: MAX_EXACT_LENGTH } };
 
 const mappingFor = (declaration: FieldDeclaration) => {
   const { type } = declaration;
@@ -53,6 +55,11 @@ const mappingFor = (declaration: FieldDeclaration) => {
       return { type: 'double' };
     case 'geo':
       return { type: 'geo_point' };
+    case 'labelled':
+      return {
+        type: 'nested',
+        properties: { value: EXACT_FORM.exact, label: { ...EXACT_FORM.exact, fields: { text: { type: 'text' } } } },
+      };
     default:
       return { type };
   }
@@ -70,13 +77,16 @@ const maxResultWindowOf = (indexSettings: IndexSettings | undefined) =>
 
 const FACET_ORDER: Record<string, SortOrder>[] = [{ _count: 'desc' }, { _key: 'asc' }];
 
-// A terms aggregation needs a size; OpenSearch's default search.max_buckets caps an unlimited facet anyway
-const EVERY_FACET_VALUE = 65_535;
-
 // Far above any BM25 score, so an exact id match ranks first, yet within a float's range
 const ID_MATCH_SCORE = 1e30;
 
 type TermsBucket = { key: string | number; key_as_string?: string; doc_count: number };
+
+// A labelled facet counts entities, not the nested pairs, through a reverse_nested sub-aggregation
+const ENTITY_COUNT_AGG = { entities: { reverse_nested: {} } };
+const ENTITY_ORDER: Record<string, SortOrder>[] = [{ entities: 'desc' }, { _key: 'asc' }];
+
+type LabelledBucket = TermsBucket & { entities: { doc_count: number }; label: { buckets: TermsBucket[] } };
 
 // Not a valid field name, so it can't collide with a facet
 const GEOHASH_GRID = 'geohash-grid';
@@ -104,12 +114,11 @@ export const OpenSearchBackend = <const Fields extends FieldDeclarations>({
 }: OpenSearchBackendOptions<Fields>) => {
   const capabilities: BackendSearchCapability = {
     ...capabilitiesFromFields(fields),
-    ...facetSizeCapability(facetSize),
+    facetSize: facetSizeCapability(facetSize),
     maxResultWindow: maxResultWindowOf(indexSettings),
   };
   const { basic, facets, geoField } = resolveFields(fields);
 
-  const exactField = (name: string) => (fields[name]?.type === 'text' ? `${name}.exact` : name);
   const basicFields = basic.map(({ name, weight }) => `${name}^${weight}`);
   const highlight: Search_RequestBody['highlight'] = {
     fields: Object.fromEntries(
@@ -156,34 +165,65 @@ export const OpenSearchBackend = <const Fields extends FieldDeclarations>({
   };
 
   const sortFor = ({ sort, order }: SearchRequest): Search_RequestBody['sort'] => [
-    sort === 'relevance' ? { _score: { order: 'desc' } } : { [exactField(sort)]: { order, missing: '_last' } },
+    sort === 'relevance' ? { _score: { order: 'desc' } } : { [exactField(fields, sort)]: { order, missing: '_last' } },
     { id: { order: 'asc' } },
   ];
 
-  const aggregationsFor = ({ facetSizes = {} }: SearchRequest): Search_RequestBody['aggs'] =>
-    Object.fromEntries(
-      facets.map(({ name, type }) => [
-        name,
-        type === 'date'
-          ? {
-              date_histogram: {
-                field: name,
-                calendar_interval: 'year',
-                format: 'yyyy',
-                time_zone: 'UTC',
-                min_doc_count: 1,
-                order: { _key: 'asc' },
-              },
-            }
-          : {
-              terms: {
-                field: exactField(name),
-                size: Object.hasOwn(facetSizes, name) ? facetSizes[name] + 1 : EVERY_FACET_VALUE,
-                order: FACET_ORDER,
+  const aggregationFor = (name: string, type: FieldType, { facetSizes }: SearchRequest) => {
+    const size = facetFetchSize(facetSizes, name);
+    switch (type) {
+      case 'date':
+        return {
+          date_histogram: {
+            field: name,
+            calendar_interval: 'year',
+            format: 'yyyy',
+            time_zone: 'UTC',
+            min_doc_count: 1,
+            order: { _key: 'asc' },
+          },
+        };
+      case 'labelled':
+        return {
+          nested: { path: name },
+          aggs: {
+            values: {
+              terms: { field: exactField(fields, name), size, order: ENTITY_ORDER },
+              aggs: {
+                ...ENTITY_COUNT_AGG,
+                label: { terms: { field: `${name}.label`, size: 1, order: ENTITY_ORDER }, aggs: ENTITY_COUNT_AGG },
               },
             },
-      ]),
-    );
+          },
+        };
+      case 'boolean':
+        return { terms: { field: name, size: 2, order: FACET_ORDER } };
+      default:
+        return { terms: { field: exactField(fields, name), size, order: FACET_ORDER } };
+    }
+  };
+
+  const aggregationsFor = (request: SearchRequest): Search_RequestBody['aggs'] =>
+    Object.fromEntries(
+      facets.map(({ name, type }) => [name, aggregationFor(name, type, request)]),
+    ) as Search_RequestBody['aggs'];
+
+  const bucketsOf = (type: FieldType, aggregation: unknown): FacetBucket[] => {
+    if (type === 'labelled') {
+      return (aggregation as { values: { buckets: LabelledBucket[] } }).values.buckets.map(
+        ({ key, entities, label }) => ({
+          name: String(key),
+          label: String(label.buckets[0].key),
+          count: entities.doc_count,
+        }),
+      );
+    }
+
+    return (aggregation as { buckets: TermsBucket[] }).buckets.map(({ key, key_as_string, doc_count }) => ({
+      name: key_as_string ?? String(key),
+      count: doc_count,
+    }));
+  };
 
   const properties: Record<string, object> = {
     id: { type: 'keyword' },
@@ -211,9 +251,9 @@ export const OpenSearchBackend = <const Fields extends FieldDeclarations>({
     search: async (request: SearchRequest): Promise<SearchResult> => {
       const { boundingBox, geohashPrecision } = request;
       const filter: QueryContainer[] = [
-        visibilityQuery(filtersCondition(request.filters), exactField),
+        visibilityQuery(filtersCondition(request.filters), fields),
         ...(geoField && boundingBox ? [{ geo_bounding_box: { [geoField]: geoBox(boundingBox) } }] : []),
-        visibilityQuery(checkSearchVisibility(fields, request.visibility), exactField),
+        visibilityQuery(checkSearchVisibility(fields, request.visibility), fields),
       ];
       const geohashGrid: Search_RequestBody['aggs'] =
         geoField && geohashPrecision !== undefined
@@ -261,17 +301,7 @@ export const OpenSearchBackend = <const Fields extends FieldDeclarations>({
           return { id: _id as string, ...(Object.keys(searchExtra).length > 0 && { searchExtra }) };
         }),
         ...limitFacets(
-          Object.fromEntries(
-            facets.map(({ name }) => [
-              name,
-              (buckets[name] as { buckets: TermsBucket[] }).buckets.map(
-                ({ key, key_as_string, doc_count }): FacetBucket => ({
-                  name: key_as_string ?? String(key),
-                  count: doc_count,
-                }),
-              ),
-            ]),
-          ),
+          Object.fromEntries(facets.map(({ name, type }) => [name, bucketsOf(type, buckets[name])])),
           request.facetSizes,
         ),
         ...(GEOHASH_GRID in buckets && {

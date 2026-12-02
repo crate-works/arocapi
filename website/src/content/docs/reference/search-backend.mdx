@@ -104,17 +104,18 @@ and returns a `SearchResult`:
 type SearchResult = {
   total: number; // exact
   hits: { id: string; searchExtra?: { score?: number; highlight?: Record<string, string[]> } }[]; // ordered
-  facets?: Record<string, { name: string; count: number }[]>;
+  facets?: Record<string, { name: string; label?: string; count: number }[]>;
   incompleteFacets?: string[];
   geohashGrid?: Record<string, number>;
 };
 ```
 
-Facet buckets are named by the value as a string and ordered by count, then name. A `date` facet has one bucket per
-UTC year with matches, named `"YYYY"` and ordered by year. When you declare `facetSize`, list in `incompleteFacets`
-the `string` facets that have more Facet values than their size in `facetSizes`; arocapi always sends it then, `[]`
-when you leave it out, and drops it when you don't declare `facetSize`. `geohashGrid` counts the hits in the box per geohash at
-`geohashPrecision`. arocapi then:
+Facet values are named by the value as a string and ordered by count, then name. A Facet value may carry a `label`
+for clients to show; filters still match `name`. A `date` facet has one Facet value per UTC year with matches, named
+`"YYYY"` and ordered by year. When you declare `facetSize`, list in `incompleteFacets` the `string` facets that have
+more Facet values than their size in `facetSizes`; arocapi always sends it then, `[]` when you leave it out, and drops
+it when you don't declare `facetSize`. `geohashGrid` counts the hits in the box per geohash at `geohashPrecision`.
+arocapi then:
 
 - loads each hit's Record from the database under `entityVisibilityFilter`, dropping (and logging) any it can't load;
 - attaches `access`, runs the entity transformers and passes `searchExtra` through, dropping `highlight` from a hit

@@ -2,11 +2,12 @@ import { join, type Sql, sqltag as sql } from '@prisma/client/runtime/client';
 import {
   type BackendSearchCapability,
   type FacetBucket,
+  type FacetSize,
   SearchQueryError,
   type SearchRequest,
   type SearchResult,
 } from '../backend.js';
-import { facetSizeCapability, limitFacets } from '../facetSize.js';
+import { facetFetchSize, facetSizeCapability, limitFacets } from '../facetSize.js';
 import {
   capabilitiesFromFields,
   type FieldDeclarations,
@@ -18,7 +19,7 @@ import {
 import { filtersCondition } from '../requestFilters.js';
 import { checkSearchVisibility } from '../visibility.js';
 import { advancedQueryFor } from './advanced.js';
-import { valueBuckets, yearBuckets } from './facets.js';
+import { labelledBuckets, valueBuckets, yearBuckets } from './facets.js';
 import { boundingBoxCondition, geohash, geohashGrid } from './geo.js';
 import { TEXT_SEARCH_CONFIG, typed } from './values.js';
 import { visibilityCondition } from './visibility.js';
@@ -35,8 +36,8 @@ export type PostgresClient = {
 export type PostgresBackendOptions<Fields extends FieldDeclarations> = {
   prisma: PostgresClient;
   fields: Fields;
-  /** Facet value limit for `string` facets. Default: every Facet value */
-  facetSize?: { default: number; max: number };
+  /** Facet value limit for `string` facets. Default: the built-in facet size */
+  facetSize?: FacetSize;
 };
 
 const WEIGHT_LABELS = ['D', 'C', 'B', 'A'];
@@ -51,7 +52,7 @@ export const PostgresBackend = <const Fields extends FieldDeclarations>({
 }: PostgresBackendOptions<Fields>) => {
   const capabilities: BackendSearchCapability = {
     ...capabilitiesFromFields(fields),
-    ...facetSizeCapability(facetSize),
+    facetSize: facetSizeCapability(facetSize),
   };
   const { basic, facets } = resolveFields(fields);
   const textFields = Object.keys(fields).filter((name) => fields[name].type === 'text');
@@ -71,12 +72,15 @@ export const PostgresBackend = <const Fields extends FieldDeclarations>({
     FROM unnest(${textFields}::text[]) AS field, unnest(to_tsvector(${TEXT_SEARCH_CONFIG}, docs."values" -> field))
   )`;
 
-  const facetBuckets = ({ facetSizes = {} }: SearchRequest) =>
+  const facetBuckets = ({ facetSizes }: SearchRequest) =>
     facets.map(({ name, type }) => {
+      const size = facetFetchSize(facetSizes, name);
       const buckets =
         type === 'date'
           ? yearBuckets(name)
-          : valueBuckets(name, Object.hasOwn(facetSizes, name) ? facetSizes[name] + 1 : null);
+          : type === 'labelled'
+            ? labelledBuckets(name, size)
+            : valueBuckets(name, size);
 
       return sql`jsonb_build_object(${name}::text, ${buckets})`;
     });

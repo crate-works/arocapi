@@ -69,4 +69,31 @@ describe('capabilitiesFromFields', () => {
       name: { type: 'string' },
     });
   });
+
+  it.each([null, 'yes', 1])('rejects the facet %j as not a boolean', (facet) => {
+    expect(() => capabilitiesFromFields({ code: { type: 'keyword', facet: facet as unknown as boolean } })).toThrow(
+      `"code" has a bad facet ${JSON.stringify(facet)}`,
+    );
+  });
+});
+
+describe('labelled fields', () => {
+  it('publishes a labelled filter and facet as a string filter', () => {
+    const capabilities = capabilitiesFromFields({
+      licence: { type: 'labelled', label: 'Licence', filter: true },
+      inLanguage: { type: 'labelled', facet: true },
+    });
+
+    expect(capabilities.filters).toEqual({
+      licence: { type: 'string', label: 'Licence' },
+      inLanguage: { type: 'string' },
+    });
+    expect(capabilities.facets).toEqual({ inLanguage: {} });
+  });
+
+  it.each(['sort', 'advanced', 'basic'] as const)('rejects the %s role, for now', (role) => {
+    expect(() => capabilitiesFromFields({ licence: { type: 'labelled', facet: true, [role]: true } })).toThrow(
+      `"licence"`,
+    );
+  });
 });
