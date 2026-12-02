@@ -10,6 +10,10 @@ export const valuesPath = (field: string) => `$."${field}"[*]`;
 export const matchPath = (fields: FieldDeclarations, field: string) =>
   fields[field]?.type === 'labelled' ? `${valuesPath(field)}."value"` : valuesPath(field);
 
+/** A search row condition: a field's compared value equals one of the JSON `literals`, which the `values` index serves */
+export const valueEquals = (fields: FieldDeclarations, field: string, literals: string[]) =>
+  sql`search."values" @? ${`${matchPath(fields, field)} ? (${literals.map((literal) => `@ == ${literal}`).join(' || ')})`}::jsonpath`;
+
 /** A JSON path to the strings whose words a field's text search covers: a labelled field's `label`s */
 export const textPath = (fields: FieldDeclarations, field: string) =>
   fields[field]?.type === 'labelled' ? `${valuesPath(field)}."label"` : `$."${field}"`;
