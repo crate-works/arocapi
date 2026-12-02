@@ -35,17 +35,22 @@ type BackendSearchCapability = {
   sorts: Record<string, { label?: string }>;
   searchTypes: { basic: {}; advanced?: { fields: Record<string, { label?: string }> } };
   geo: { supported: boolean };
+  maxResultWindow?: number;
 };
 ```
 
 `capabilitiesFromFields(fields)` derives it from [field declarations](/configuration/search/#fields), publishing only
 fields with a role. You can also write it directly. `relevance` is always a sort and isn't listed.
 
+`maxResultWindow` is the largest `offset + limit` the backend serves. Declare it if the backend can't page past some
+point; leave it out for no limit. `capabilitiesFromFields` never sets it. `OpenSearchBackend` declares it from its
+`indexSettings`, and `PostgresBackend` declares none.
+
 ## `search(request, context)`
 
 arocapi validates and normalises the request first, so the backend only ever receives a valid one. An undeclared
-filter key, sort or search type, a bad range, and geo parameters when `geo.supported` is false are a 400 before the
-backend is called. `SearchRequest` has:
+filter key, sort or search type, a bad range, geo parameters when `geo.supported` is false, and `offset + limit` past
+`maxResultWindow` are a 400 before the backend is called. `SearchRequest` has:
 
 | Field              | Type                                          | Purpose                                                          |
 | ------------------ | --------------------------------------------- | ---------------------------------------------------------------- |

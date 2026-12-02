@@ -11,6 +11,8 @@ export type SearchBackendContractHarness<Backend extends SearchBackend = SearchB
   create: (fields: FieldDeclarations, options?: { facetSize?: { default: number; max: number } }) => Backend;
   /** Make the backend ready to index, starting from nothing stored */
   prepare: (backend: Backend) => Promise<void>;
+  /** The maxResultWindow the backend declares by default, if any */
+  maxResultWindow?: number;
 };
 
 const fields = {
@@ -102,6 +104,7 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
           sorts: { name: { label: 'Name' }, pages: {} },
           searchTypes: { basic: {} },
           geo: { supported: false },
+          ...(harness.maxResultWindow !== undefined && { maxResultWindow: harness.maxResultWindow }),
         });
       });
 
@@ -564,6 +567,8 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
       const body = await search({ query: '', limit: 1 });
 
       expect(body.total).toBe(10_001);
+      const end = harness.maxResultWindow ?? many.length;
+      expect((await search({ query: '', limit: 1, offset: end - 1 })).entities).toHaveLength(1);
     });
 
     describe('search visibility', () => {

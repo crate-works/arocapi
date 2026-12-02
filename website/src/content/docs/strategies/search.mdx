@@ -26,9 +26,9 @@ flowchart LR
 ## What the backend sees
 
 arocapi fills in defaults and rejects, with a 400 `VALIDATION_ERROR`, a filter key, sort or search type the backend
-doesn't declare, a bad range and geo the backend doesn't support. The backend gets a normalised request: the query,
-filters keyed by field name and split into exact terms and ranges, with dates as UTC instants, the page,
-the sort and the result of your search visibility filter. The [Search backend](/reference/search-backend/) reference
+doesn't declare, a bad range, geo the backend doesn't support and a page past the backend's `maxResultWindow`. The
+backend gets a normalised request: the query, filters keyed by field name and split into exact terms and ranges, with
+dates as UTC instants, the page, the sort and the result of your search visibility filter. The [Search backend](/reference/search-backend/) reference
 lists every field.
 
 With either reference backend, the [field declarations](/configuration/search/#fields) decide everything a client can

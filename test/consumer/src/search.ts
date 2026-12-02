@@ -68,6 +68,13 @@ export const inline = OpenSearchBackend({ client, fields: { pages: { type: 'numb
   { id: 'http://example.com/1', pages: '12' },
 ]);
 
+// indexSettings are OpenSearch's own index settings, in any form it accepts
+export const withSettings = OpenSearchBackend({
+  client,
+  fields,
+  indexSettings: { 'index.max_result_window': 50_000, auto_expand_replicas: '0-1' },
+});
+
 // The reference backends satisfy the contract
 export const openSearchBackend: SearchBackend = backend;
 export const postgresBackend: SearchBackend = PostgresBackend({ prisma, fields });

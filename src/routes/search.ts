@@ -71,13 +71,20 @@ const search: FastifyPluginAsync<SearchRouteOptions> = async (fastify, opts) => 
   const { capabilities } = backend;
   const noFacets = Object.fromEntries(Object.keys(capabilities.facets).map((name) => [name, []]));
 
-  const violations = ({ searchType, sort }: SearchParams) => {
+  const violations = ({ searchType, sort, offset, limit }: SearchParams) => {
     const found: Violation[] = [];
     if (!Object.hasOwn(capabilities.searchTypes, searchType)) {
       found.push({ field: '/searchType', message: `${searchType} search isn't supported`, value: searchType });
     }
     if (sort !== 'relevance' && !Object.hasOwn(capabilities.sorts, sort)) {
       found.push({ field: '/sort', message: `${sort} isn't a declared sort`, value: sort });
+    }
+    if (capabilities.maxResultWindow !== undefined && offset + limit > capabilities.maxResultWindow) {
+      found.push({
+        field: '/offset',
+        message: `offset + limit is past the maxResultWindow of ${capabilities.maxResultWindow}`,
+        value: offset + limit,
+      });
     }
 
     return found;

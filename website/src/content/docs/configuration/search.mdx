@@ -80,13 +80,35 @@ Import it from `arocapi/search/opensearch`. It needs `@opensearch-project/opense
 | `client`    | yes      | `Client` from `@opensearch-project/opensearch` | none | You own the client and its connections. |
 | `fields`    | yes      | field declarations                     | none       | See [`fields`](#fields).         |
 | `indexName` | no       | string                                 | `entities` | Lets several repositories share a cluster. |
+| `indexSettings` | no   | `IndexSettings` from `@opensearch-project/opensearch` | none | OpenSearch's own index settings, used when `createIndex()` creates the index. |
 | `refresh`   | no       | `boolean` or `'wait_for'`              | `false`    | OpenSearch's `refresh` on each `index` and `remove`. |
 | `facetSize` | no       | `{ default, max }`                     | none       | See [Facet value limits](#facet-value-limits). |
 
 `createIndex()` creates the index with a mapping built from `fields`. It does nothing if the index exists with that
 mapping, and throws, naming the field, if it exists with another, so a changed declaration never mis-indexes silently.
 Delete the index and index your entities again to apply a change. `index` doesn't check that the entities exist.
-The index gets OpenSearch's default of one primary shard; with more than one, facet counts may be approximate.
+
+`indexSettings` go to OpenSearch unchanged as the new index's `settings`, so you can set replicas, the refresh
+interval or the result window without an index template. arocapi doesn't check them: a setting OpenSearch rejects, or
+one that conflicts with the mapping, fails `createIndex()` with OpenSearch's own error. On an existing index
+`createIndex()` ignores them, so you can change settings on a live index through OpenSearch, except
+`max_result_window`: if the index's differs from the backend's, `createIndex()` throws naming both values.
+
+```ts
+OpenSearchBackend({
+  client,
+  fields,
+  indexSettings: { 'index.max_result_window': 50_000, auto_expand_replicas: '0-1' },
+});
+```
+
+The backend declares `maxResultWindow` in `/capabilities` from `max_result_window` in `indexSettings`, written as
+`max_result_window`, `'index.max_result_window'` or `{ index: { max_result_window } }`, or OpenSearch's default of
+10,000. A search whose `offset + limit` is past it is a 400 `VALIDATION_ERROR` before OpenSearch is asked. A large
+window makes deep pages cost more memory on the cluster.
+
+The index gets OpenSearch's default of one primary shard unless `indexSettings` sets `number_of_shards`; with more than
+one, facet counts may be approximate.
 
 By default a write is searchable after OpenSearch's next refresh, about a second later, which keeps bulk indexing fast.
 Pass `refresh: 'wait_for'` if a write must be searchable as soon as it returns, or `true` in tests, at the cost of

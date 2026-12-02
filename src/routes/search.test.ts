@@ -201,6 +201,40 @@ describe('Search Route', () => {
     });
   });
 
+  describe('the result window', () => {
+    it('rejects offset + limit past the declared maxResultWindow with a 400 without searching', async () => {
+      const { requests } = await setup({ extraCapabilities: { maxResultWindow: 1000 } });
+
+      const response = await search({ query: 'test', offset: 950, limit: 51 });
+
+      expect(response.statusCode).toBe(400);
+      const { error } = response.json<StandardErrorResponse>();
+      expect(error.code).toBe('VALIDATION_ERROR');
+      expect(error.details?.violations).toEqual([
+        { field: '/offset', message: 'offset + limit is past the maxResultWindow of 1000', value: 1001 },
+      ]);
+      expect(requests).toHaveLength(0);
+    });
+
+    it('serves a page ending exactly at the maxResultWindow', async () => {
+      const { requests } = await setup({ extraCapabilities: { maxResultWindow: 1000 } });
+
+      const response = await search({ query: 'test', offset: 950, limit: 50 });
+
+      expect(response.statusCode).toBe(200);
+      expect(requests).toHaveLength(1);
+    });
+
+    it('has no limit when no maxResultWindow is declared', async () => {
+      const { requests } = await setup();
+
+      const response = await search({ query: 'test', offset: 1_000_000, limit: 1000 });
+
+      expect(response.statusCode).toBe(200);
+      expect(requests[0]).toMatchObject({ offset: 1_000_000, limit: 1000 });
+    });
+  });
+
   describe('backend errors', () => {
     it('answers a SearchQueryError with a 422 carrying its message', async () => {
       await setup({

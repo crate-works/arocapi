@@ -15,6 +15,8 @@ export type BackendSearchCapability = {
   sorts: Record<string, Labelled>;
   searchTypes: { basic: Record<string, never>; advanced?: { fields: Record<string, Labelled> } };
   geo: { supported: boolean };
+  /** The largest `offset + limit` the backend serves; absent means no limit */
+  maxResultWindow?: number;
 };
 
 /**

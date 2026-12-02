@@ -180,6 +180,11 @@ searchVisibilityFilter: async ({ request }) => {
   the exported `createIndex()`, which errors on an existing index whose
   mapping differs. It takes an `indexName` option, defaulting to `entities`,
   and a `refresh` option for its bulk writes, defaulting to `false`.
+- `OpenSearchBackend` takes `indexSettings`, OpenSearch's own index settings,
+  passed unchanged when `createIndex()` creates the index and otherwise
+  ignored, except that `createIndex()` throws on an existing index whose
+  `max_result_window` differs from the declared `maxResultWindow`. arocapi
+  doesn't validate them; OpenSearch's errors reach the consumer.
 - The Postgres backend's search table, `EntitySearch`, ships in the shared
   `prisma/models` with a relation to `Entity` that cascades on delete. It
   holds the values as JSON, a weighted tsvector over the basic fields and
@@ -203,6 +208,10 @@ searchVisibilityFilter: async ({ request }) => {
   `search.searchTypes` (with the fields an advanced query may name),
   `search.geo` and `search.sorts` to `/capabilities`. `relevance` is always
   available and means best match first, stable for an empty query.
+- `maxResultWindow` is an optional capability: the largest `offset + limit`
+  a backend serves. The route rejects a request past it with a 400 before
+  calling the backend. `OpenSearchBackend` declares it from `max_result_window`
+  in its `indexSettings`, default 10,000; `PostgresBackend` declares none.
 
 ## Consequences
 

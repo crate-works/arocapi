@@ -37,7 +37,9 @@ Hidden, Accessible and Denied entities is under [Route by route](/concepts/visib
 
 Declares the RO-Crate API version and, as `search`, the [search backend's](/configuration/search/) `capabilities`: the
 filters, facets and sorts clients may use, the search types, whether geo is supported and, as `facetSize`, how many
-Facet values a `string` facet gets by default and the most a request may ask for. The same for every request.
+Facet values a `string` facet gets by default and the most a request may ask for, and, as `maxResultWindow`, the
+largest `offset + limit` a search may reach. Both are present only when the backend declares them. The same for every
+request.
 
 ```json
 {
@@ -51,7 +53,8 @@ Facet values a `string` facet gets by default and the most a request may ask for
     "facetSize": { "default": 20, "max": 1000 },
     "sorts": { "name": { "label": "Name" } },
     "searchTypes": { "basic": {} },
-    "geo": { "supported": false }
+    "geo": { "supported": false },
+    "maxResultWindow": 10000
   }
 }
 ```
@@ -124,8 +127,9 @@ JSON body:
 | `sort`             | a sort in `/capabilities`, or `relevance`       | `relevance` | Sort field. `relevance` is best match first.    |
 | `order`            | `asc`, `desc`                                   | `asc`       | Sort direction.                                 |
 
-An undeclared filter key, sort or search type, a bad range, a range on a `string` or `boolean` filter, and
-`boundingBox` or `geohashPrecision` when geo isn't supported are a 400 `VALIDATION_ERROR`. A query the backend can't
+An undeclared filter key, sort or search type, a bad range, a range on a `string` or `boolean` filter,
+`boundingBox` or `geohashPrecision` when geo isn't supported, and `offset + limit` past the `maxResultWindow` in
+`/capabilities` are a 400 `VALIDATION_ERROR`. A query the backend can't
 run is a 422.
 
 Response:

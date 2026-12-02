@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { Client } from '@opensearch-project/opensearch';
 import type { SortOrder } from '@opensearch-project/opensearch/api/_types/_common.js';
 import type { QueryContainer } from '@opensearch-project/opensearch/api/_types/_common.query_dsl.js';
+import type { IndexSettings } from '@opensearch-project/opensearch/api/_types/indices._common.js';
 import type { Search_RequestBody, Search_Response } from '@opensearch-project/opensearch/api/index.js';
 import {
   type BackendSearchCapability,
@@ -32,6 +33,8 @@ export type OpenSearchBackendOptions<Fields extends FieldDeclarations> = {
   fields: Fields;
   /** Default `entities` */
   indexName?: string;
+  /** OpenSearch's own index settings, passed unchanged as `settings` when `createIndex()` creates the index */
+  indexSettings?: IndexSettings;
   /** Passed to each bulk `index` and `remove`. Default `false` */
   refresh?: boolean | 'wait_for';
   /** Facet value limit for `string` facets. Default: every Facet value */
@@ -54,6 +57,16 @@ const mappingFor = (declaration: FieldDeclaration) => {
       return { type };
   }
 };
+
+const DEFAULT_MAX_RESULT_WINDOW = 10_000;
+
+const maxResultWindowOf = (indexSettings: IndexSettings | undefined) =>
+  Number(
+    indexSettings?.max_result_window ??
+      indexSettings?.['index.max_result_window'] ??
+      indexSettings?.index?.max_result_window ??
+      DEFAULT_MAX_RESULT_WINDOW,
+  );
 
 const FACET_ORDER: Record<string, SortOrder>[] = [{ _count: 'desc' }, { _key: 'asc' }];
 
@@ -85,12 +98,14 @@ export const OpenSearchBackend = <const Fields extends FieldDeclarations>({
   client,
   fields,
   indexName = 'entities',
+  indexSettings,
   refresh = false,
   facetSize,
 }: OpenSearchBackendOptions<Fields>) => {
   const capabilities: BackendSearchCapability = {
     ...capabilitiesFromFields(fields),
     ...facetSizeCapability(facetSize),
+    maxResultWindow: maxResultWindowOf(indexSettings),
   };
   const { basic, facets, geoField } = resolveFields(fields);
 
@@ -274,13 +289,17 @@ export const OpenSearchBackend = <const Fields extends FieldDeclarations>({
     createIndex: async () => {
       const { body: exists } = await client.indices.exists({ index: indexName });
       if (!exists) {
-        await client.indices.create({ index: indexName, body: { mappings: { dynamic: 'strict', properties } } });
+        await client.indices.create({
+          index: indexName,
+          body: { mappings: { dynamic: 'strict', properties }, ...(indexSettings && { settings: indexSettings }) },
+        });
 
         return;
       }
 
-      const { body } = await client.indices.getMapping({ index: indexName });
-      const existing = (body[indexName].mappings.properties ?? {}) as Record<string, unknown>;
+      const { body } = await client.indices.get({ index: indexName, flat_settings: true, include_defaults: true });
+      const { mappings, settings, defaults } = body[indexName];
+      const existing = (mappings?.properties ?? {}) as Record<string, unknown>;
       const differing = [...new Set([...Object.keys(properties), ...Object.keys(existing)])].find(
         (name) => !isDeepStrictEqual(properties[name], existing[name]),
       );
@@ -288,6 +307,14 @@ export const OpenSearchBackend = <const Fields extends FieldDeclarations>({
         throw new Error(
           `Index "${indexName}" exists with a different mapping for field "${differing}" than its declaration: ` +
             `${JSON.stringify(existing[differing] ?? null)} instead of ${JSON.stringify(properties[differing] ?? null)}`,
+        );
+      }
+
+      const maxResultWindow = Number({ ...defaults, ...settings }['index.max_result_window']);
+      if (maxResultWindow !== capabilities.maxResultWindow) {
+        throw new Error(
+          `Index "${indexName}" exists with a max_result_window of ${maxResultWindow}, ` +
+            `not the declared maxResultWindow of ${capabilities.maxResultWindow}`,
         );
       }
     },

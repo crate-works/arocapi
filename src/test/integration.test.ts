@@ -1051,6 +1051,7 @@ describe.each(['OpenSearchBackend', 'PostgresBackend'] as const)('Integration Te
         await getTestOpenSearch().indices.delete({ index: 'search-contract-test', ignore_unavailable: true });
         await search.createIndex();
       },
+      maxResultWindow: 10_000,
     });
   } else {
     describeSearchBackendContract(backend, {

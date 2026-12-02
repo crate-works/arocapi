@@ -101,6 +101,69 @@ describe('OpenSearchBackend', () => {
       expect(exists).toHaveBeenCalledWith({ index: 'entities' });
       expect(create).toHaveBeenCalledWith(expect.objectContaining({ index: 'entities' }));
     });
+
+    const settingsOf = async () => {
+      const { body } = await client.indices.getSettings({ index: indexName, flat_settings: true });
+
+      return body[indexName].settings as Record<string, unknown>;
+    };
+
+    it('creates the index with the indexSettings', async () => {
+      await OpenSearchBackend({
+        client,
+        fields,
+        indexName,
+        indexSettings: { 'index.max_result_window': 50_000, number_of_replicas: 0, refresh_interval: '5s' },
+      }).createIndex();
+
+      expect(await settingsOf()).toMatchObject({
+        'index.max_result_window': '50000',
+        'index.number_of_replicas': '0',
+        'index.refresh_interval': '5s',
+      });
+    });
+
+    it('ignores the indexSettings of an existing index with the same max_result_window', async () => {
+      await OpenSearchBackend({
+        client,
+        fields,
+        indexName,
+        indexSettings: { number_of_replicas: 0, refresh_interval: '5s' },
+      }).createIndex();
+
+      await expect(
+        OpenSearchBackend({
+          client,
+          fields,
+          indexName,
+          indexSettings: { number_of_replicas: 1, refresh_interval: '30s', max_result_window: 10_000 },
+        }).createIndex(),
+      ).resolves.toBeUndefined();
+      expect(await settingsOf()).toMatchObject({ 'index.number_of_replicas': '0', 'index.refresh_interval': '5s' });
+    });
+
+    it('throws, naming both values, when the max_result_window differs from the maxResultWindow', async () => {
+      await OpenSearchBackend({ client, fields, indexName }).createIndex();
+
+      const wider = OpenSearchBackend({ client, fields, indexName, indexSettings: { max_result_window: 50_000 } });
+
+      await expect(wider.createIndex()).rejects.toThrow(`Index "${indexName}"`);
+      await expect(wider.createIndex()).rejects.toThrow('10000');
+      await expect(wider.createIndex()).rejects.toThrow('50000');
+    });
+
+    it('throws when an index created with a max_result_window is used with the default', async () => {
+      await OpenSearchBackend({
+        client,
+        fields,
+        indexName,
+        indexSettings: { max_result_window: 50_000 },
+      }).createIndex();
+
+      await expect(OpenSearchBackend({ client, fields, indexName }).createIndex()).rejects.toThrow(
+        /50000.*10000|10000.*50000/,
+      );
+    });
   });
 
   describe('index', () => {
@@ -143,6 +206,21 @@ describe('OpenSearchBackend', () => {
       await expect(
         OpenSearchBackend({ client, fields, indexName, refresh: true }).remove(['http://example.com/1']),
       ).resolves.toBe(undefined);
+    });
+  });
+
+  describe('capabilities', () => {
+    it('declares a maxResultWindow of 10,000 by default', () => {
+      expect(OpenSearchBackend({ client, fields }).capabilities.maxResultWindow).toBe(10_000);
+    });
+
+    it.each([
+      { max_result_window: 50_000 },
+      { max_result_window: '50000' },
+      { 'index.max_result_window': 50_000 },
+      { index: { max_result_window: 50_000 } },
+    ])('declares the maxResultWindow from %j', (indexSettings) => {
+      expect(OpenSearchBackend({ client, fields, indexSettings }).capabilities.maxResultWindow).toBe(50_000);
     });
   });
 
