@@ -19,7 +19,7 @@ export const valuesOf = (field: string) =>
 /**
  * Text as the field's type, comparing as OpenSearch does: strings in code point order
  */
-export const typed = (type: FieldType, text: Sql) => {
+const typed = (type: FieldType, text: Sql) => {
   switch (type) {
     case 'number':
       return sql`(${text})::float8`;
@@ -30,6 +30,16 @@ export const typed = (type: FieldType, text: Sql) => {
     default:
       return sql`(${text}) COLLATE "C"`;
   }
+};
+
+/** A search row's sort key for a field: a labelled field's `label` */
+export const sortKey = (fields: FieldDeclarations, field: string) => {
+  const { type } = fields[field];
+
+  return typed(
+    type,
+    type === 'labelled' ? sql`search."values" -> ${field}::text ->> 'label'` : sql`search."values" ->> ${field}::text`,
+  );
 };
 
 export const fieldValue = (type: FieldType) => typed(type, sql`field.value`);

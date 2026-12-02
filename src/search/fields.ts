@@ -43,7 +43,7 @@ const checkDeclaration = (name: string, declaration: FieldDeclaration) => {
     }
   }
   if (type === 'labelled') {
-    const role = (['sort', 'advanced', 'basic'] as const).find((r) => declaration[r]);
+    const role = (['advanced', 'basic'] as const).find((r) => declaration[r]);
     if (role) {
       return `is a labelled field, which can't have the ${role} role yet`;
     }

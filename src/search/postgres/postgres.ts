@@ -21,7 +21,7 @@ import { checkSearchVisibility } from '../visibility.js';
 import { advancedQueryFor } from './advanced.js';
 import { labelledBuckets, valueBuckets, yearBuckets } from './facets.js';
 import { boundingBoxCondition, geohash, geohashGrid } from './geo.js';
-import { TEXT_SEARCH_CONFIG, typed } from './values.js';
+import { sortKey, TEXT_SEARCH_CONFIG } from './values.js';
 import { visibilityCondition } from './visibility.js';
 
 /**
@@ -119,10 +119,7 @@ export const PostgresBackend = <const Fields extends FieldDeclarations>({
       const [key, direction] =
         sort === 'relevance'
           ? [rank, sql`DESC`]
-          : [
-              typed(fields[sort].type, sql`search."values" ->> ${sort}::text`),
-              order === 'asc' ? sql`ASC NULLS LAST` : sql`DESC NULLS LAST`,
-            ];
+          : [sortKey(fields, sort), order === 'asc' ? sql`ASC NULLS LAST` : sql`DESC NULLS LAST`];
       const [result] = await asQueryErrors(
         prisma.$queryRaw<
           (Pick<SearchResult, 'total' | 'geohashGrid'> & { hits: string[]; facets: Record<string, FacetBucket[]> })[]

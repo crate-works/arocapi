@@ -91,9 +91,17 @@ describe('labelled fields', () => {
     expect(capabilities.facets).toEqual({ inLanguage: {} });
   });
 
-  it.each(['sort', 'advanced', 'basic'] as const)('rejects the %s role, for now', (role) => {
+  it.each(['advanced', 'basic'] as const)('rejects the %s role, for now', (role) => {
     expect(() => capabilitiesFromFields({ licence: { type: 'labelled', facet: true, [role]: true } })).toThrow(
       `"licence"`,
     );
+  });
+});
+
+describe('labelled sort', () => {
+  it('publishes a labelled sort field in sorts', () => {
+    expect(
+      capabilitiesFromFields({ collection: { type: 'labelled', facet: true, sort: true, label: 'Collection' } }).sorts,
+    ).toEqual({ collection: { label: 'Collection' } });
   });
 });

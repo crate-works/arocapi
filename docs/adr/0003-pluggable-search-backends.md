@@ -106,8 +106,9 @@ itself honestly.
   filter; filters and the search visibility filter match `value`. Its Facet
   values are `{ name: value, label, count }`, counting entities, with the
   label most matching entities give the value (ties to the first in code
-  point order), so `FacetBucket` has an optional `label`. OpenSearch stores
-  it `nested`; Postgres keeps the pairs in the search document's JSON.
+  point order), so `FacetBucket` has an optional `label`. A labelled sort
+  field holds one pair and sorts by `label`. OpenSearch stores it `nested`;
+  Postgres keeps the pairs in the search document's JSON.
 - Field names match `^[A-Za-z_][A-Za-z0-9_]*$`; `id` is reserved and
   `relevance` can't be a sort field. The factories throw on a bad declaration.
 

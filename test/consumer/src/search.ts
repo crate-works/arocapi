@@ -28,6 +28,7 @@ const fields = {
   draft: { type: 'boolean' },
   location: { type: 'geo' },
   collection: { type: 'labelled', facet: true },
+  rootCollection: { type: 'labelled', sort: true },
 } as const;
 
 export const backend = OpenSearchBackend({ client, fields, indexName: 'catalog' });
@@ -77,6 +78,12 @@ export const wrongType: SearchDocument<typeof fields> = { id: 'http://example.co
 
 // @ts-expect-error name is a sort field, so it takes a single value
 export const sortArray: SearchDocument<typeof fields> = { id: 'http://example.com/1', name: ['Greeting'] };
+
+export const labelledSortArray: SearchDocument<typeof fields> = {
+  id: 'http://example.com/1',
+  // @ts-expect-error a labelled sort field takes a single { value, label }
+  rootCollection: [{ value: 'arcp://name,AuTS', label: 'Australian Twittersphere' }],
+};
 
 // @ts-expect-error a geo field holds a single point
 export const points: SearchDocument<typeof fields> = { id: 'http://example.com/1', location: [{ lat: 1, lng: 2 }] };

@@ -24,6 +24,7 @@ const fields = {
   pages: { type: 'number' },
   draft: { type: 'boolean' },
   location: { type: 'geo' },
+  rootCollection: { type: 'labelled', sort: true },
   licence: { type: 'labelled', filter: true },
   collection: { type: 'labelled', facet: true },
 } satisfies FieldDeclarations;
@@ -251,6 +252,7 @@ export const describeSearchBackendWrites = <Backend extends WriteBackend>(
         ['coordinates that are not an object', { location: 'here' }, 'location'],
         ['several points', { location: [{ lat: 1, lng: 2 }] }, 'location'],
         ['an array in a sort field', { name: ['Greeting'] }, 'name'],
+        ['an array in a labelled sort field', { rootCollection: [{ value: 'c1', label: 'One' }] }, 'rootCollection'],
         ['a labelled value that is a string', { licence: 'cc-by' }, 'licence'],
         ['a labelled value without a label', { licence: { value: 'cc-by' } }, 'licence'],
         ['a labelled value with an empty value', { licence: { value: '', label: 'CC BY' } }, 'licence'],

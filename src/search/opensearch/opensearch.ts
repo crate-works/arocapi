@@ -165,7 +165,11 @@ export const OpenSearchBackend = <const Fields extends FieldDeclarations>({
   };
 
   const sortFor = ({ sort, order }: SearchRequest): Search_RequestBody['sort'] => [
-    sort === 'relevance' ? { _score: { order: 'desc' } } : { [exactField(fields, sort)]: { order, missing: '_last' } },
+    sort === 'relevance'
+      ? { _score: { order: 'desc' } }
+      : fields[sort].type === 'labelled'
+        ? { [`${sort}.label`]: { order, missing: '_last', nested: { path: sort } } }
+        : { [exactField(fields, sort)]: { order, missing: '_last' } },
     { id: { order: 'asc' } },
   ];
 

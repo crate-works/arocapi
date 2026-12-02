@@ -197,10 +197,14 @@ await backend.index([
   limits](#facet-value-limits) apply as for any `string` facet.
 - While entities disagree on a value's label, such as during a reindex after a rename, the Facet value shows the label
   most of the matching entities give it, ties going to the first in code point order.
-- For now a labelled field takes the `filter` and `facet` roles only; `sort`, `advanced` or `basic` throws.
+- For now a labelled field can't take the `advanced` or `basic` role; either throws.
+
+A labelled field with `sort: true` sorts by label, in code point order, with the usual tie-break by `id` and entities
+without the field last. A client sorts by collection name with the same field name it filters and facets on. As for any
+sort field, the value is a single `{ value, label }`, never an array.
 
 `OpenSearchBackend` stores a labelled field as a `nested` field with `value` and `label` keywords (and a `label.text`
-subfield), filtering with nested queries and counting entities with a `reverse_nested` aggregation. Adding a labelled
+subfield), filtering and sorting with nested queries and sorts, and counting entities with a `reverse_nested` aggregation. Adding a labelled
 field changes the mapping, so `createIndex()` throws on an existing index: build a new index and index your entities
 into it. `PostgresBackend` keeps the pairs in the search document's JSON and needs nothing but indexing the entities
 again.

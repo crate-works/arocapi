@@ -888,6 +888,48 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
       });
     });
 
+    describe('labelled sort', () => {
+      const sortFields = {
+        collection: { type: 'labelled', sort: true, label: 'Collection' },
+      } satisfies FieldDeclarations;
+
+      const sortDocs: SearchDocument<typeof sortFields>[] = [
+        { id: id(1), collection: { value: 'c1', label: 'Beta' } },
+        { id: id(2), collection: { value: 'c2', label: 'alpha' } },
+        { id: id(3), collection: { value: 'c3', label: 'Alpha' } },
+        { id: id(4) },
+        { id: id(5), collection: { value: 'c5', label: 'Beta' } },
+        { id: id(6), collection: { value: 'c0', label: 'Gamma' } },
+      ];
+
+      beforeEach(async () => {
+        await load(sortFields, sortDocs);
+      });
+
+      it('publishes a labelled sort field in sorts', async () => {
+        const response = await app.inject({ method: 'GET', url: '/capabilities' });
+
+        expect(response.json().search.sorts).toEqual({ collection: { label: 'Collection' } });
+      });
+
+      it.each([
+        ['asc', [3, 1, 5, 6, 2, 4]],
+        ['desc', [2, 6, 1, 5, 3, 4]],
+      ])('sorts by label %s, ties by id and missing values last', async (order, expected) => {
+        expect(await ids({ query: '', sort: 'collection', order })).toEqual(expected.map(id));
+      });
+
+      it('pages through a labelled sort', async () => {
+        const paged = [
+          ...(await ids({ query: '', sort: 'collection', limit: 2, offset: 0 })),
+          ...(await ids({ query: '', sort: 'collection', limit: 2, offset: 2 })),
+          ...(await ids({ query: '', sort: 'collection', limit: 2, offset: 4 })),
+        ];
+
+        expect(paged).toEqual([3, 1, 5, 6, 2, 4].map(id));
+      });
+    });
+
     describe('facet value limits', () => {
       const limitFields = {
         tags: { type: 'keyword', facet: true },
