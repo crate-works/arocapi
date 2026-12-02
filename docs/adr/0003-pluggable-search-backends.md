@@ -143,7 +143,9 @@ searchVisibilityFilter: async ({ request }) => {
 ### Queries
 
 - A basic query is a raw string each backend interprets in its own way
-  (OpenSearch `multi_match`, Postgres `websearch_to_tsquery`).
+  (OpenSearch `multi_match`, Postgres `websearch_to_tsquery`). The reference
+  backends also match a query equal to an entity's `id` exactly, ranked first
+  by relevance, within the search visibility filter. There's no option.
 - arocapi parses advanced queries into a tree and passes the tree to the
   backend; nothing is passed through raw. The grammar is the spec's
   `field: value` with `AND`/`OR` and brackets, plus quoted phrases, unary

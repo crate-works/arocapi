@@ -60,6 +60,9 @@ const FACET_ORDER: Record<string, SortOrder>[] = [{ _count: 'desc' }, { _key: 'a
 // A terms aggregation needs a size; OpenSearch's default search.max_buckets caps an unlimited facet anyway
 const EVERY_FACET_VALUE = 65_535;
 
+// Far above any BM25 score, so an exact id match ranks first, yet within a float's range
+const ID_MATCH_SCORE = 1e30;
+
 type TermsBucket = { key: string | number; key_as_string?: string; doc_count: number };
 
 // Not a valid field name, so it can't collide with a facet
@@ -111,17 +114,28 @@ export const OpenSearchBackend = <const Fields extends FieldDeclarations>({
     if (request.query.trim() === '') {
       return { match_all: {} };
     }
+    const idMatch: QueryContainer = {
+      constant_score: { filter: { term: { id: request.query } }, boost: ID_MATCH_SCORE },
+    };
     if (basicFields.length === 0) {
-      return { match_none: {} };
+      return idMatch;
     }
 
     return {
-      multi_match: {
-        query: request.query,
-        fields: basicFields,
-        type: 'best_fields',
-        fuzziness: 'AUTO',
-        zero_terms_query: 'all',
+      bool: {
+        should: [
+          idMatch,
+          {
+            multi_match: {
+              query: request.query,
+              fields: basicFields,
+              type: 'best_fields',
+              fuzziness: 'AUTO',
+              zero_terms_query: 'all',
+            },
+          },
+        ],
+        minimum_should_match: 1,
       },
     };
   };

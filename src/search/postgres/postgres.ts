@@ -90,10 +90,12 @@ export const PostgresBackend = <const Fields extends FieldDeclarations>({
     }
     const tsquery = sql`websearch_to_tsquery(${TEXT_SEARCH_CONFIG}, ${request.query}::text)`;
 
+    const isId = sql`search.id = ${request.query}::text`;
+
     // A query with no words left after parsing, such as `*`, matches everything
     return {
-      condition: sql`(numnode(${tsquery}) = 0 OR search.basic @@ ${tsquery})`,
-      rank: sql`ts_rank(search.basic, ${tsquery})`,
+      condition: sql`(${isId} OR numnode(${tsquery}) = 0 OR search.basic @@ ${tsquery})`,
+      rank: sql`CASE WHEN ${isId} THEN 'Infinity'::float4 ELSE ts_rank(search.basic, ${tsquery}) END`,
     };
   };
 

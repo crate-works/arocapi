@@ -220,6 +220,61 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
       });
     });
 
+    describe('id in basic search', () => {
+      // An id whose words both backends parse the same way, so another entity can match them
+      const target = 'urn:example:kangaroo';
+
+      const loadIds = async (fieldsToDeclare: FieldDeclarations, where: unknown = {}) => {
+        const idDocs = [
+          { id: target, name: 'alpha', tags: 'a' },
+          { id: id(2), name: `${target} ${target} ${target}`, tags: 'b' },
+          { id: id(3), name: 'charlie', tags: 'a' },
+        ];
+        const backend = harness.create(fieldsToDeclare);
+        await harness.prepare(backend);
+        await createTestEntities(idDocs.map((doc) => ({ id: doc.id, name: doc.name })));
+        await backend.index(idDocs);
+        app = await buildTestApp({ search: backend, searchVisibilityFilter: () => where as SearchVisibilityWhere });
+      };
+
+      it('ranks the entity whose id is the query first, ahead of entities matching its words', async () => {
+        await loadIds({ name: { type: 'text', weight: 4 }, tags: { type: 'keyword', facet: true } });
+
+        const body = await search({ query: target });
+
+        expect(body.entities.map((entity) => entity.id)).toEqual([target, id(2)]);
+        expect(body.total).toBe(2);
+        expect(body.facets.tags).toEqual([
+          { name: 'a', count: 1 },
+          { name: 'b', count: 1 },
+        ]);
+      });
+
+      it('matches an id when no field is in basic search', async () => {
+        await loadIds({ name: { type: 'text', basic: false }, tags: { type: 'keyword' } });
+
+        const body = await search({ query: target });
+
+        expect(body.total).toBe(1);
+        expect(body.entities.map((entity) => entity.id)).toEqual([target]);
+      });
+
+      it("doesn't match a hidden entity's id", async () => {
+        await loadIds(
+          { name: { type: 'text', basic: false }, tags: { type: 'keyword', facet: true } },
+          {
+            id: { not: target },
+          },
+        );
+
+        const body = await search({ query: target });
+
+        expect(body.total).toBe(0);
+        expect(body.entities).toEqual([]);
+        expect(body.facets).toEqual({ tags: [] });
+      });
+    });
+
     describe('with dates, numbers and geo', () => {
       const geoFields = {
         name: { type: 'text', sort: true },

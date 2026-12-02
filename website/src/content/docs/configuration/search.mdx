@@ -93,7 +93,8 @@ Pass `refresh: 'wait_for'` if a write must be searchable as soon as it returns, 
 slower writes.
 
 A basic query is a fuzzy `multi_match` over the basic fields, boosted by weight; an empty query, or one with no words
-left once analysed (such as `*`), matches every visible entity. Totals are exact, and an empty query keeps the same
+left once analysed (such as `*`), matches every visible entity. A query equal to an entity's `id` also matches that
+entity, even with no basic fields, and its score of 1e30 ranks it first. Totals are exact, and an empty query keeps the same
 order across pages. Each hit's `searchExtra` has its score and the highlighted matches in its basic and advanced fields;
 arocapi drops the highlights from a hit whose Metadata or Content access is denied, as they quote its text. A query
 OpenSearch rejects is a 422.
@@ -126,7 +127,8 @@ entity deletes its search document.
 
 A basic query is a Postgres web search (`websearch_to_tsquery`) over the basic fields, with words matched whole rather
 than with typos; quotes, `or` and `-` work as they do on search engines. An empty query, or one with no words (such as
-`*`), matches every visible entity.
+`*`), matches every visible entity. A query equal to an entity's `id` also matches that entity, even with no basic
+fields, and ranks it first.
 Relevance is `ts_rank`, weighted by `weight` and tie-broken by id. Filters, facets, sorts, totals and the search
 visibility filter behave exactly as on `OpenSearchBackend`, and strings sort in code point order, as OpenSearch sorts
 them. `searchExtra` is empty.

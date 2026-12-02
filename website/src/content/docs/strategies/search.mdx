@@ -34,7 +34,8 @@ lists every field.
 With either reference backend, the [field declarations](/configuration/search/#fields) decide everything a client can
 do:
 
-- **Basic search** matches the `basic` fields, weighted by `weight`. An empty query matches every visible entity.
+- **Basic search** matches the `basic` fields, weighted by `weight`, and an entity whose `id` is exactly the query,
+  ranked first. An empty query matches every visible entity.
 - **Filters** match exact values, or ranges on `date` and `number` fields: any value within a field, every field. A
   `text` field is filtered on its exact value, not its words.
 - **Highlights** of the matched words in basic and advanced fields arrive in each hit's `searchExtra` on
