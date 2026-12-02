@@ -3,12 +3,14 @@ import { type FieldDeclarations, type FieldType, type Scalar, toWire } from '../
 
 export const TEXT_SEARCH_CONFIG = sql`'simple'::regconfig`;
 
+const isLabelled = (fields: FieldDeclarations, field: string) => fields[field]?.type === 'labelled';
+
 /** A JSON path to a field's values in a search row: none when missing, one per array item */
 export const valuesPath = (field: string) => `$."${field}"[*]`;
 
 /** A JSON path to the values filters compare: a labelled field's `value`s */
 export const matchPath = (fields: FieldDeclarations, field: string) =>
-  fields[field]?.type === 'labelled' ? `${valuesPath(field)}."value"` : valuesPath(field);
+  isLabelled(fields, field) ? `${valuesPath(field)}."value"` : valuesPath(field);
 
 /** A search row condition: a field's compared value equals one of the JSON `literals`, which the `values` index serves */
 export const valueEquals = (fields: FieldDeclarations, field: string, literals: string[]) =>
@@ -16,7 +18,7 @@ export const valueEquals = (fields: FieldDeclarations, field: string, literals: 
 
 /** A JSON path to the strings whose words a field's text search covers: a labelled field's `label`s */
 export const textPath = (fields: FieldDeclarations, field: string) =>
-  fields[field]?.type === 'labelled' ? `${valuesPath(field)}."label"` : `$."${field}"`;
+  isLabelled(fields, field) ? `${valuesPath(field)}."label"` : `$."${field}"`;
 
 /**
  * A `FROM` item of a search row's values for a field, as `field.value` text
@@ -41,14 +43,13 @@ const typed = (type: FieldType, text: Sql) => {
 };
 
 /** A search row's sort key for a field: a labelled field's `label` */
-export const sortKey = (fields: FieldDeclarations, field: string) => {
-  const { type } = fields[field];
-
-  return typed(
-    type,
-    type === 'labelled' ? sql`search."values" -> ${field}::text ->> 'label'` : sql`search."values" ->> ${field}::text`,
+export const sortKey = (fields: FieldDeclarations, field: string) =>
+  typed(
+    fields[field].type,
+    isLabelled(fields, field)
+      ? sql`search."values" -> ${field}::text ->> 'label'`
+      : sql`search."values" ->> ${field}::text`,
   );
-};
 
 export const fieldValue = (type: FieldType) => typed(type, sql`field.value`);
 
