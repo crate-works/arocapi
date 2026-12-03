@@ -14,7 +14,7 @@ functions returning a `redirect`, a `stream` or a `file` (a path on disk, with
 an optional nginx `accelPath`), or `false` for a 404. Every consumer wrote its
 own:
 
-- ldacapi keeps Metadata in `Entity.meta.rocrate` and Content in an OCFL
+- huexolotl keeps Metadata in `Entity.meta.rocrate` and Content in an OCFL
   storage root on local disk, which arocapi serves whole.
 - raspbocrate streams from absolute paths stored in `meta`, or from
   `Entity.meta.rocrate`.
@@ -210,7 +210,7 @@ not preclude it.
   `roCrateHandler` becomes `storage.metadata`, `false` becomes `null`, `head`
   and `get` merge, `accelPath` is gone, and the search subpaths move.
 - Consumers on reference backends must write the default keys into `meta`
-  at index time, or supply `locate`. ldacapi's indexer must write
+  at index time, or supply `locate`. huexolotl's indexer must write
   `ocflObject`. An old absolute `storagePath` throws rather than being
   misread.
 - The default keys differ by backend, so moving from disk to S3 means
