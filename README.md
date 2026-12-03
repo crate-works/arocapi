@@ -18,8 +18,8 @@ rules; arocapi serves the routes for entities, files, search and RO-Crate metada
 pnpm add arocapi
 ```
 
-v5 is in beta, and the documentation site describes it. Until it is released, install it with
-`pnpm add arocapi@beta`. Changes merged to `main` are published under the `beta` tag.
+Changes merged to `main` are published under the `beta` tag before they are released. Install them with
+`pnpm add arocapi@beta`.
 
 The v4 documentation is the [README at the v4.0.1 tag](https://github.com/crate-works/arocapi/blob/v4.0.1/README.md).
 

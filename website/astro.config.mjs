@@ -20,7 +20,6 @@ export default defineConfig({
       editLink: { baseUrl: 'https://github.com/crate-works/arocapi/edit/main/website/' },
       customCss: ['./src/styles/global.css'],
       components: {
-        Banner: './src/components/Banner.astro',
         Footer: './src/components/Footer.astro',
         SocialIcons: './src/components/SocialIcons.astro',
       },
