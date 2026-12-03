@@ -12,9 +12,6 @@
   OcflErrorCode, so a code @ocfl/ocfl-fs drops fails the type check. The docs
   link to the @ocfl/ocfl-fs errors guide rather than restating its codes.
 * @prisma/client 6 is no longer supported; upgrade to 7.10 or later.
-* `arocapi/opensearch` and `arocapi/postgres` are removed
-  with no aliases. Import `OpenSearchBackend` from `arocapi/search/opensearch`
-  and `PostgresBackend` from `arocapi/search/postgres` instead.
 * `fileHandler` and `roCrateHandler` are replaced by the
   required `storage` option: `fileHandler` becomes `storage.content` and
   `roCrateHandler` becomes `storage.metadata`. Each half is a single function
@@ -79,9 +76,10 @@
   Code that calls a file transformer itself must pass the FileRow.
 * hiddenResponse is replaced by isAuthenticated(context) and
   promptLoginForHidden. For the anonymous login prompt use
-* import OpenSearchBackend from 'arocapi/opensearch' and
-  PostgresBackend from 'arocapi/postgres' instead of 'arocapi'. Consumers
-  of OpenSearchBackend must install @opensearch-project/opensearch.
+  `promptLoginForHidden: true` with `isAuthenticated`; a hidden entity can no longer get a 403.
+* import `OpenSearchBackend` from `arocapi/search/opensearch` and `PostgresBackend` from
+  `arocapi/search/postgres`. Consumers of `OpenSearchBackend` must install
+  `@opensearch-project/opensearch`.
 * OcflStorage returns stream deliveries, not path deliveries, and its
   Last-Modified is the version's created date rather than the file's mtime.
 * OcflStorage's objectRoot option is removed. A storage root must have an
@@ -92,13 +90,11 @@
   VALIDATION_ERROR instead of INVALID_REQUEST, and unexpected errors answer
   { error: { code: 'INTERNAL_ERROR', message: 'Internal server error' } }
   instead of { error: 'Internal Server Error', message }.
-* the @ocfl/ocfl-fs peer range is now ^1.0.0-beta.58; install it with
-  `pnpm add @ocfl/ocfl-fs@beta` and move any OCFL code of your own to 1.0.
-* the @ocfl/ocfl-fs peer range is now ^1.0.0-beta.59.
+* install `@ocfl/ocfl-fs` 1.0 with `pnpm add @ocfl/ocfl-fs` and move any OCFL code of your own to 1.0.
 * the `arocapi/express` entry point has been removed and
   `express` is no longer a dependency. To mount the API in Express, register
   the plugin on a Fastify instance and forward requests with
-  `fastify.routing(req, res)`; see "Using with Express" in the README.
+  `fastify.routing(req, res)`.
 * the `opensearch`, `queryBuilderClass` and
   `queryBuilderOptions` options are removed; pass
   `search: OpenSearchBackend({ client, fields })` instead, declaring your
