@@ -1,3 +1,191 @@
+## [5.0.0](https://github.com/crate-works/arocapi/compare/v4.0.1...v5.0.0) (2026-12-03)
+
+### ⚠ BREAKING CHANGES
+
+* @ocfl/ocfl-fs's peer range is now ^1.0.0-beta.67. An OCFL
+  object id the storage layout can't place is now a 404 rather than a 500,
+  since @ocfl/ocfl-fs reports it as OBJECT_NOT_FOUND. A storage root with no
+  ocfl_layout.json throws LAYOUT_NOT_DECLARED, and a missing root throws
+  STORAGE_ROOT_NOT_FOUND.
+
+  The OCFL backend's missing codes and the tests' expected codes are typed as
+  OcflErrorCode, so a code @ocfl/ocfl-fs drops fails the type check. The docs
+  link to the @ocfl/ocfl-fs errors guide rather than restating its codes.
+* @prisma/client 6 is no longer supported; upgrade to 7.10 or later.
+* `arocapi/opensearch` and `arocapi/postgres` are removed
+  with no aliases. Import `OpenSearchBackend` from `arocapi/search/opensearch`
+  and `PostgresBackend` from `arocapi/search/postgres` instead.
+* `fileHandler` and `roCrateHandler` are replaced by the
+  required `storage` option: `fileHandler` becomes `storage.content` and
+  `roCrateHandler` becomes `storage.metadata`. Each half is a single function
+  replacing the separate `head` and `get`, and returns `null` where a handler
+  returned `false`. The `file` result is now a `path` delivery, and `accelPath`
+  (`X-Accel-Redirect`) is gone. The `FileHandler`, `RoCrateHandler`,
+  `GetFileHandler`, `HeadFileHandler`, `GetRoCrateHandler`, `HeadRoCrateHandler`,
+  `FileResult`, `FileRedirectResult`, `FileStreamResult`, `FilePathResult` and
+  `FileMetadata` exports are removed.
+* `GET /capabilities` reports `apiVersion` 0.5.0, adding
+  `search.sorts`, `search.searchTypes` and `search.geo`.
+* `GET` and `HEAD /entity/:id/rocrate` have been renamed to
+  `/entity/:id/metadata`. Clients must use the new path; the old path now
+  returns 404.
+* `POST /search` only accepts the filter keys and sorts
+  the backend declares; the fixed `id`, `name`, `createdAt` and
+  `updatedAt` sorts are replaced by declared `sort` fields. Facets are
+  keyed by field name and present for every declared facet, and
+  `searchExtra` is whatever the backend returns.
+* `searchVisibilityFilter` OpenSearch query → the shared
+  search visibility filter language (`SearchVisibilityWhere`).
+* a Cache-Control set by the app's own hooks on any arocapi route but /capabilities
+  is replaced, unless it contains no-store.
+* a field declaration no longer takes facet: { size }; it throws naming the field
+  and the facetSize option. Declare facet: true and set facetSize: { default, max } on the backend.
+  Custom search backends must honour SearchRequest.facetSizes and report incompleteFacets when they
+  declare facetSize, and accept limit: 0.
+* a stream delivery's open now receives an inclusive
+  ByteRange { start, end } and must return exactly those bytes; without a
+  Range it is the whole item. A custom open that ignores its argument still
+  type-checks but sends the wrong bytes on a ranged request.
+* AccessFunction is called with (entity, context, row).
+  Code that calls an access function itself, such as one wrapping
+  LicenceAccess, must pass the entity's EntityRow.
+* accessTransformer and fileAccessTransformer are replaced
+  by `access: (entity: BaseEntity, context) => { metadata, content,
+  metadataAuthorizationUrl?, contentAuthorizationUrl? }`. A file's access is
+  its file entity's access. Replace AllPublicAccessTransformer and
+  AllPublicFileAccessTransformer with AllPublicAccess. Requests a handler
+  used to serve while the access flag was false are now Denied before the
+  handler runs.
+* arocapi no longer sets CORS headers and the
+  `disableCors` option is removed. To keep the previous behaviour, register
+  @fastify/cors on the root instance before arocapi:
+
+      fastify.register(cors);
+      fastify.register(arocapi, options);
+* arocapi requires PostgreSQL 18 or later; MySQL and
+  MariaDB are no longer supported. Consumers must switch their Prisma
+  datasource to postgresql and use @prisma/adapter-pg. MySQL users stay on
+  4.x.
+* comma-separated entityType values on GET /entities are
+  no longer split. Repeat the parameter for each type instead:
+  ?entityType=A&entityType=B.
+* consumers must install fastify ^5.12.7 themselves.
+* EntityTransformer is called with (entity, context, row).
+  Code that calls a transformer itself must pass the entity's EntityRow.
+* entityVisibilityFilter and searchVisibilityFilter are now
+  required; use AllVisibleEntityFilter and AllVisibleSearchFilter to keep
+  every entity visible.
+* FileTransformer is called with (file, context, row).
+  Code that calls a file transformer itself must pass the FileRow.
+* hiddenResponse is replaced by isAuthenticated(context) and
+  promptLoginForHidden. For the anonymous login prompt use
+* import OpenSearchBackend from 'arocapi/opensearch' and
+  PostgresBackend from 'arocapi/postgres' instead of 'arocapi'. Consumers
+  of OpenSearchBackend must install @opensearch-project/opensearch.
+* OcflStorage returns stream deliveries, not path deliveries, and its
+  Last-Modified is the version's created date rather than the file's mtime.
+* OcflStorage's objectRoot option is removed. A storage root must have an
+  ocfl_layout.json naming 0002, 0003, 0004 or 000N-path-direct; anything else is refused at startup.
+* OcflStorage's startup errors are OcflErrors (INVALID_STORAGE_ROOT,
+  UNSUPPORTED_LAYOUT) rather than arocapi's own messages.
+* POST /search answers malformed queries with 422
+  VALIDATION_ERROR instead of INVALID_REQUEST, and unexpected errors answer
+  { error: { code: 'INTERNAL_ERROR', message: 'Internal server error' } }
+  instead of { error: 'Internal Server Error', message }.
+* the @ocfl/ocfl-fs peer range is now ^1.0.0-beta.58; install it with
+  `pnpm add @ocfl/ocfl-fs@beta` and move any OCFL code of your own to 1.0.
+* the @ocfl/ocfl-fs peer range is now ^1.0.0-beta.59.
+* the `arocapi/express` entry point has been removed and
+  `express` is no longer a dependency. To mount the API in Express, register
+  the plugin on a Fastify instance and forward requests with
+  `fastify.routing(req, res)`; see "Using with Express" in the README.
+* the `opensearch`, `queryBuilderClass` and
+  `queryBuilderOptions` options are removed; pass
+  `search: OpenSearchBackend({ client, fields })` instead, declaring your
+  search fields and creating the index with `createIndex()`. The
+  `OpensearchQueryBuilder` export and its `QueryBuilderOptions`,
+  `FilterCapability`, `FacetCapability` and `SearchCapability` types are
+  removed; use field declarations, `BackendSearchCapability` and
+  `capabilitiesFromFields`, or write your own `SearchBackend`.
+* TransformerContext and FileHandlerContext are replaced by
+  RequestContext, which has the same { request, fastify } shape.
+
+### Features
+
+* add a labelled search field type with labelled Facet values ([#160](https://github.com/crate-works/arocapi/issues/160)) ([107ea0c](https://github.com/crate-works/arocapi/commit/107ea0c9bb6188d56a92db9d9b462dcde68a8256))
+* add field declarations and OpenSearchBackend indexing ([06ec6d0](https://github.com/crate-works/arocapi/commit/06ec6d09589b514270475a30ed371bc714c882e0))
+* add OpenSearch indexSettings and maxResultWindow ([#157](https://github.com/crate-works/arocapi/issues/157)) ([42d6e9a](https://github.com/crate-works/arocapi/commit/42d6e9af5aa33bb8f563d204cdd34dec55d7908e)), closes [#143](https://github.com/crate-works/arocapi/issues/143)
+* add the EntitySearch model and PostgresBackend indexing ([4b3a80a](https://github.com/crate-works/arocapi/commit/4b3a80a56c3f36efe02d5327dea71049cb9463c5))
+* advanced queries on PostgresBackend ([b3bc5bb](https://github.com/crate-works/arocapi/commit/b3bc5bba309dc0aad8fd67bd89aeb145403653c6))
+* deliver Metadata and Content through a StorageBackend ([a2544d0](https://github.com/crate-works/arocapi/commit/a2544d00f819f290bb8cdfe2b9fa16b6d17c3d3e))
+* enforce access on Metadata and Content through one access function ([d5688fa](https://github.com/crate-works/arocapi/commit/d5688fa0f8d784f905c17b42540379d8274f010e)), closes [#41](https://github.com/crate-works/arocapi/issues/41)
+* export checkSearchVisibility and VisibilityCondition for custom backends ([f878471](https://github.com/crate-works/arocapi/commit/f878471709b656353b302c86ebdca817f5921734))
+* export search backends from arocapi/opensearch and arocapi/postgres ([5a86ece](https://github.com/crate-works/arocapi/commit/5a86ecef6fac8b146d21ae838623a3fe53b0eac3))
+* export the error handler and error helpers ([d85784f](https://github.com/crate-works/arocapi/commit/d85784f4aaaa5ea2d5158041e1f013ff5141b16c)), closes [#43](https://github.com/crate-works/arocapi/issues/43)
+* give entity transformers the entity row ([#138](https://github.com/crate-works/arocapi/issues/138)) ([f66ede3](https://github.com/crate-works/arocapi/commit/f66ede34cdebaaf19c23b7792430660a86cbd44e))
+* give file transformers the file row ([#140](https://github.com/crate-works/arocapi/issues/140)) ([2e9fee1](https://github.com/crate-works/arocapi/commit/2e9fee1426c3726de447d9f7725e43815dd121d8))
+* give the access function the entity row ([#139](https://github.com/crate-works/arocapi/issues/139)) ([05f0e03](https://github.com/crate-works/arocapi/commit/05f0e0309ccd5381a321b46dc1a904c56f55263a))
+* hide entities with visibility filters ([1e1f6de](https://github.com/crate-works/arocapi/commit/1e1f6defda6e6a327c35eb7b36665066aac44dc8)), references [#39](https://github.com/crate-works/arocapi/issues/39)
+* keep access.metadata on /files rows ([#147](https://github.com/crate-works/arocapi/issues/147)) ([009be06](https://github.com/crate-works/arocapi/commit/009be06321c786b8cadefd4edb92d31e621138c0))
+* limit Facet values with a backend facetSize option ([#158](https://github.com/crate-works/arocapi/issues/158)) ([1b34d7d](https://github.com/crate-works/arocapi/commit/1b34d7d26ea69db47e9fffe2da2c56fb03c5efe7))
+* make fastify a peer dependency ([0973892](https://github.com/crate-works/arocapi/commit/09738924c2eb81216db7df2c9148e12e143cb88e))
+* match an entity's id exactly in basic search ([#159](https://github.com/crate-works/arocapi/issues/159)) ([f18047a](https://github.com/crate-works/arocapi/commit/f18047ae2192fc99cc479c571069e46ff94c4c65))
+* move OcflStorage to @ocfl/ocfl-fs 1.0.0-beta.59 ([e10a000](https://github.com/crate-works/arocapi/commit/e10a00005af1461073276de475e93ac0180f4c81))
+* move search backends to arocapi/search/* subpaths ([60a8457](https://github.com/crate-works/arocapi/commit/60a84576d722b674437f38a38a125c249299b8b0))
+* parse advanced queries into a tree for the search backend ([65ef05a](https://github.com/crate-works/arocapi/commit/65ef05a5c494cbcdb55f71484c44c530afb93891)), closes [#102](https://github.com/crate-works/arocapi/issues/102)
+* range filters, year date facets, geo and highlights ([d2a21b1](https://github.com/crate-works/arocapi/commit/d2a21b11528648bbe7afebce30a8e2b15c559199))
+* ranges, date facets and geo on PostgresBackend ([3c4f235](https://github.com/crate-works/arocapi/commit/3c4f2359e8931a3c4e4fd427d7e18af9b84ab825)), closes [#107](https://github.com/crate-works/arocapi/issues/107)
+* refresh option on OpenSearchBackend, default false ([32fdfea](https://github.com/crate-works/arocapi/commit/32fdfeab4eaab5366dd392571846c4ce7f22beff))
+* reject only a smaller existing max_result_window, and check its value ([db1c9ff](https://github.com/crate-works/arocapi/commit/db1c9ff62e60e9cd07399221fc353a500ba8e032))
+* remove Express adapter ([5b0799a](https://github.com/crate-works/arocapi/commit/5b0799aa4b369a295773ffcf1d0204535784be88))
+* require @ocfl/ocfl-fs 1.0.0-beta.67 ([a96155d](https://github.com/crate-works/arocapi/commit/a96155df30f661f40de993f20d32b68aa2342b14))
+* resolve OCFL standard storage layouts 0002, 0003 and 0004 in OcflStorage ([7087bf5](https://github.com/crate-works/arocapi/commit/7087bf513b3b432a2676fced148e5f4a20d60299)), references [#129](https://github.com/crate-works/arocapi/issues/129)
+* run on Postgres 18 only ([72b1947](https://github.com/crate-works/arocapi/commit/72b19476bbd0cefbb7307004bda24538f3e1b5aa))
+* search labelled fields in advanced and basic search ([#162](https://github.com/crate-works/arocapi/issues/162)) ([164646f](https://github.com/crate-works/arocapi/commit/164646f3da6b9f6a0ac96bd47650d16d11405cf5))
+* search through a SearchBackend ([0eccedf](https://github.com/crate-works/arocapi/commit/0eccedf770e1307dbcf1383c0a2c3c572881150d))
+* search visibility filter language ([07fef2d](https://github.com/crate-works/arocapi/commit/07fef2d095013ef9db25c5b1a8965aa07c26cff7))
+* search with PostgresBackend ([70f87d4](https://github.com/crate-works/arocapi/commit/70f87d4e300ec43b446cb4dc65cd434942ba3443))
+* send Cache-Control: private on responses that depend on the requesting user ([#151](https://github.com/crate-works/arocapi/issues/151)) ([607b77c](https://github.com/crate-works/arocapi/commit/607b77c9c91c895a9e5aaeecb9919c567ad8de6e))
+* serve GET /capabilities ([294d4e1](https://github.com/crate-works/arocapi/commit/294d4e1f331a3ffed9142b14afc6c8e9235b3a4f)), closes [#37](https://github.com/crate-works/arocapi/issues/37)
+* serve Metadata and Content from S3 with S3Storage ([d7f8adb](https://github.com/crate-works/arocapi/commit/d7f8adbfb1d7ef3b986ddba7f24858e72eeb9075))
+* serve Metadata from Entity.meta with EntityMetaMetadata ([453e4bb](https://github.com/crate-works/arocapi/commit/453e4bb88e6dce5d1679556cc28e4c60e8587ae9))
+* serve OCFL storage roots on LDaCA's layout with OcflStorage ([b1729ad](https://github.com/crate-works/arocapi/commit/b1729ad168670b4395efd7f7d38634f5e6ca3c61))
+* serve OCFL storage through @ocfl/ocfl-fs 1.0 as streams ([bc7b5e4](https://github.com/crate-works/arocapi/commit/bc7b5e4ad25185a506e1930a7bfc1a31b2897322)), closes [#144](https://github.com/crate-works/arocapi/issues/144)
+* serve Range, If-Range and 304 on Content and Metadata ([#45](https://github.com/crate-works/arocapi/issues/45)) ([b0241d1](https://github.com/crate-works/arocapi/commit/b0241d17bc9e97be0cbe361a8e9a533b8966dca5))
+* sort labelled search fields by label ([#161](https://github.com/crate-works/arocapi/issues/161)) ([ed44cab](https://github.com/crate-works/arocapi/commit/ed44cabfe504d0b90e3c894b6f6537d4c42aebef))
+* stop registering CORS ([67b6f61](https://github.com/crate-works/arocapi/commit/67b6f618789278e363f23073f7ee3b68e375f846))
+
+### Bug Fixes
+
+* accept only true or false for noRedirect on GET /file ([cc32294](https://github.com/crate-works/arocapi/commit/cc32294f693a756f47478e26e591f13d8ed4c7f8)), closes [#67](https://github.com/crate-works/arocapi/issues/67)
+* accept repeated entityType parameters on GET /entities ([596f272](https://github.com/crate-works/arocapi/commit/596f2728674da09b0f46725b9ed5647ac9dc5ec9)), closes [#42](https://github.com/crate-works/arocapi/issues/42)
+* declare the supported Node.js version ([6ca7cb1](https://github.com/crate-works/arocapi/commit/6ca7cb181065998e74968c6785795833cefcd4d4))
+* **deps:** adjust knip config for knip 6.49 ([32ca72b](https://github.com/crate-works/arocapi/commit/32ca72bfb269db4b2eda8b466e378badd995a8c1))
+* **deps:** bump biome config schema to 2.6.9 ([2d990fb](https://github.com/crate-works/arocapi/commit/2d990fb3074f32b507e7e465cf6923b679678ce3))
+* **deps:** format Markdown for biome 2.6.5 list spacing ([c86b976](https://github.com/crate-works/arocapi/commit/c86b97669574c2ffceaf45c70d8069d339fc48fb))
+* **deps:** require fastify 5.12.8 ([247b14c](https://github.com/crate-works/arocapi/commit/247b14ca8070ce7b09bea645d344219ae7ce6255))
+* **deps:** update @ocfl/ocfl-fs to 1.0.0 ([f25ed7d](https://github.com/crate-works/arocapi/commit/f25ed7d84e6b928979ad391f24057df89da9fdae))
+* don't crash the error handler on errors with a non-string code ([fa51e02](https://github.com/crate-works/arocapi/commit/fa51e02d94db6357e6dd2561743199f36d1265ae))
+* encode Content-Disposition filenames on GET /file ([61d257d](https://github.com/crate-works/arocapi/commit/61d257d07fe29f8e3adc54d928f7709cc615c42c)), closes [#66](https://github.com/crate-works/arocapi/issues/66)
+* harden search visibility checking and cap geohash grids ([d050c9e](https://github.com/crate-works/arocapi/commit/d050c9e3485dddabdbae88de248397e6babf04e1))
+* keep error headers and status in the error handler ([fca25bd](https://github.com/crate-works/arocapi/commit/fca25bd7f3c5ebfe9f9043f7be815ecc7b66da06))
+* omit a Facet value's label when it equals its name ([#164](https://github.com/crate-works/arocapi/issues/164)) ([a2002ee](https://github.com/crate-works/arocapi/commit/a2002ee8deb88a6f71cd6f90547c3a46adff108a))
+* read OCFL content before the headers so unreadable content is a clean 500 ([0bd1a60](https://github.com/crate-works/arocapi/commit/0bd1a6057d85f0099679b3260cc002347c6b797a))
+* reject a prisma option that isn't a Prisma 7 client with the arocapi models ([f767660](https://github.com/crate-works/arocapi/commit/f7676608896add6acd82beb0df1de8d00e281d32))
+* rename /rocrate endpoint to /metadata ([19b65fc](https://github.com/crate-works/arocapi/commit/19b65fc415e64163f832d84f7657c14eccddd609))
+* rename endpoint rocrate to metadata ([af3fd91](https://github.com/crate-works/arocapi/commit/af3fd91f2d8891dbfeb2a6f2b8b64ce82c995fc6))
+* require Prisma 7 as the @prisma/client peer ([089d4bc](https://github.com/crate-works/arocapi/commit/089d4bc1109645dbdcac4490761a1eb10942bdc5))
+* sandbox the Content and Metadata the library delivers ([#134](https://github.com/crate-works/arocapi/issues/134)) ([27ff49e](https://github.com/crate-works/arocapi/commit/27ff49eb6978c05d60e837aa1e07061e12dccb3e))
+* search edge cases across the route and both backends ([2e924ef](https://github.com/crate-works/arocapi/commit/2e924efdfde88d814be7b767ce1150e99b96da38))
+* ship only the library in the package ([651cd84](https://github.com/crate-works/arocapi/commit/651cd84b2f8370ab68237988cddb02a83938019e))
+* ship the generated Prisma declarations and type the prisma option structurally ([2f29088](https://github.com/crate-works/arocapi/commit/2f290889a59ec398a5d01c82b44bac961de72794)), closes [#92](https://github.com/crate-works/arocapi/issues/92)
+* trust only safe 4xx errors and let routes rely on errorHandler ([c8fcf46](https://github.com/crate-works/arocapi/commit/c8fcf46dfb4b05728a004c94b5064a5068b0094f)), references [#50](https://github.com/crate-works/arocapi/issues/50)
+
+### Code Refactoring
+
+* rename TransformerContext to RequestContext ([bb44756](https://github.com/crate-works/arocapi/commit/bb4475675eb08ed49fc2376a95552fe5644540aa))
+* replace hiddenResponse with isAuthenticated and promptLoginForHidden ([0da1892](https://github.com/crate-works/arocapi/commit/0da1892fc756fbed38c7c380eefc38981034faaa))
+
 ## [4.0.1](https://github.com/Language-Research-Technology/arocapi/compare/v4.0.0...v4.0.1) (2026-05-10)
 
 ### Bug Fixes

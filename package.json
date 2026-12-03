@@ -1,7 +1,7 @@
 {
   "type": "module",
   "name": "arocapi",
-  "version": "4.0.1",
+  "version": "5.0.0",
   "description": "An RO-Crate API",
   "main": "dist/app.js",
   "exports": {
