@@ -109,7 +109,9 @@ itself honestly.
   filter; filters and the search visibility filter match `value`. Its Facet
   values are `{ name: value, label, count }`, counting entities, with the
   label most matching entities give the value (ties to the first in code
-  point order), so `FacetBucket` has an optional `label`. A labelled sort
+  point order), so `FacetBucket` has an optional `label`. The `/search`
+  route drops a Facet value's `label` that equals its `name`, whatever the
+  backend, as RO-Crate API recommends. A labelled sort
   field holds one pair and sorts by `label`. OpenSearch stores it `nested`;
   Postgres keeps the pairs in the search document's JSON.
 - Field names match `^[A-Za-z_][A-Za-z0-9_]*$`; `id` is reserved and

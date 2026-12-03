@@ -193,8 +193,8 @@ await backend.index([
   value exactly, never the label, so two collections with the same name stay separate and a renamed collection keeps
   matching saved searches.
 - A Facet value is `{ name, label, count }`: `name` is the value a client sends back as a filter, and `label` is what it
-  shows. `count` is entities, not values: an entity with two languages counts once under each, and one that gives the
-  same value twice counts once. Facet values are ordered by count, then `name`, and [Facet value
+  shows, left out when it is the same as `name`. `count` is entities, not values: an entity with two languages counts
+  once under each, and one that gives the same value twice counts once. Facet values are ordered by count, then `name`, and [Facet value
   limits](#facet-value-limits) apply as for any `string` facet.
 - While entities disagree on a value's label, such as during a reindex after a rename, the Facet value shows the label
   most of the matching entities give it, ties going to the first in code point order.
