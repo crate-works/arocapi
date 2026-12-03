@@ -457,6 +457,32 @@ describe('Search Route', () => {
       expect(body.facets).toEqual({ inLanguage: [{ name: 'eng', count: 3 }], open: [] });
     });
 
+    it("omits a Facet value's label only when it equals the name, case-sensitively", async () => {
+      await setup({
+        respond: () => ({
+          total: 0,
+          hits: [],
+          facets: {
+            inLanguage: [
+              { name: '#english', label: '#english', count: 3 },
+              { name: 'nys', label: 'Nyungar', count: 2 },
+              { name: 'beta', label: 'Beta', count: 1 },
+              { name: 'fra', count: 1 },
+            ],
+          },
+        }),
+      });
+
+      const body = (await search({ query: '' })).json<SearchBody>();
+
+      expect(body.facets.inLanguage).toStrictEqual([
+        { name: '#english', count: 3 },
+        { name: 'nys', label: 'Nyungar', count: 2 },
+        { name: 'beta', label: 'Beta', count: 1 },
+        { name: 'fra', count: 1 },
+      ]);
+    });
+
     it('passes the geohash grid through', async () => {
       await setup({ respond: () => ({ total: 0, hits: [], geohashGrid: { r3: 2 } }) });
 

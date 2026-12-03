@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { PrismaClient } from '../generated/prisma/client.js';
 import { normaliseQuery } from '../search/advanced.js';
 import {
+  type FacetBucket,
   type SearchBackend,
   type SearchExtra,
   SearchQueryError,
@@ -58,6 +59,22 @@ const visibleExtra = (searchExtra: SearchExtra | undefined, { metadata, content 
 
   return Object.keys(rest).length > 0 ? rest : undefined;
 };
+
+// RO-Crate API: SHOULD omit a label equal to name
+const withoutRedundantLabels = (facets: Record<string, FacetBucket[]> = {}) =>
+  Object.fromEntries(
+    Object.entries(facets).map(([facet, values]) => [
+      facet,
+      values.map((value) => {
+        if (value.label !== value.name) {
+          return value;
+        }
+        const { label: _, ...rest } = value;
+
+        return rest;
+      }),
+    ]),
+  );
 
 const search: FastifyPluginAsync<SearchRouteOptions> = async (fastify, opts) => {
   const {
@@ -184,7 +201,7 @@ const search: FastifyPluginAsync<SearchRouteOptions> = async (fastify, opts) => 
         total: result.total,
         searchTime,
         entities,
-        facets: { ...noFacets, ...result.facets },
+        facets: { ...noFacets, ...withoutRedundantLabels(result.facets) },
         ...(capabilities.facetSize && { incompleteFacets: result.incompleteFacets ?? [] }),
         ...(result.geohashGrid && { geohashGrid: result.geohashGrid }),
       };

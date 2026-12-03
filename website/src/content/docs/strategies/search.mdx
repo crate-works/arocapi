@@ -41,9 +41,9 @@ do:
 - **Highlights** of the matched words in basic and advanced fields arrive in each hit's `searchExtra` on
   `OpenSearchBackend`, except on a hit whose Metadata or Content access is denied.
 - **Facets** are counted for every declared facet, named by the value and ordered by count, then name; a
-  [labelled](/configuration/search/#labelled-fields) facet's Facet values also carry a label to show; a `date` facet
-  has one bucket per UTC year, named `YYYY` and ordered by year. Every declared facet is in every response, empty when
-  nothing matches. With the backend's `facetSize`, a `string` facet returns at most its size and `incompleteFacets`
+  [labelled](/configuration/search/#labelled-fields) facet's Facet values also carry a label to show, unless it is
+  the same as the value; a `date` facet has one bucket per UTC year, named `YYYY` and ordered by year. Every declared
+  facet is in every response, empty when nothing matches. With the backend's `facetSize`, a `string` facet returns at most its size and `incompleteFacets`
   lists those cut short; a client asks for more with the request's `facetSize`, and `limit: 0` gets Facets without
   entities. See [Facet value limits](/configuration/search/#facet-value-limits).
 - **Geo**: with a `geo` field declared, `boundingBox` filters the hits and `geohashPrecision` counts them per geohash

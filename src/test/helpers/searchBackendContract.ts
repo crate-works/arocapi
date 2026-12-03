@@ -805,6 +805,20 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
         });
       });
 
+      it('omits the label of a Facet value whose label equals its name', async () => {
+        await load(labelledFields, [
+          { id: id(1), inLanguage: [{ value: '#english', label: '#english' }] },
+          { id: id(2), inLanguage: [{ value: 'nys', label: 'Nyungar' }] },
+        ]);
+
+        const { facets } = await search({ query: '' });
+
+        expect(facets.inLanguage).toStrictEqual([
+          { name: '#english', count: 1 },
+          { name: 'nys', label: 'Nyungar', count: 1 },
+        ]);
+      });
+
       it('counts Facet values over the filtered hits', async () => {
         await load(labelledFields, labelledDocs);
 
