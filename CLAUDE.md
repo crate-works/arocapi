@@ -9,7 +9,8 @@ arocapi is a **published npm library** (not a standalone app). It provides an RO
 - `pnpm lint` — generate the Prisma client, then run biome, type checking, the docs examples type check (`website/examples/`), the consumer type check (`test/consumer/` against a packed tarball, via `scripts/check-consumer-types.sh`) and knip in parallel
 - `pnpm test` — start test containers (docker-compose.test.yml), apply migrations, then run all tests with coverage. Concurrent runs across checkouts are serialised by a lock
 - `pnpm test:ci` — run tests without starting containers (CI provides its own services)
-- `pnpm test <file>` — run a single test file, e.g. `pnpm run test src/routes/entity.test.ts`
+- `pnpm test <file> [-t "<test name>"]` — run a single test file, or only the matching tests in it, e.g. `pnpm run test src/routes/entity.test.ts`. `src/test/integration.test.ts` takes minutes; filter it with `-t`
+- `pnpm test:changed` — run only the tests related to files changed since `origin/HEAD`, without coverage
 - `pnpm test:watch` — watch mode
 - `pnpm test:failed` — re-run only the tests that failed last run, without coverage
 - `pnpm test:coverage` — tests with HTML coverage report
@@ -30,7 +31,7 @@ This is a Fastify plugin that registers routes for entities, files, search, and 
 
 **Transformation pipeline**: Every entity/file response flows through: base transformer → library attaches `access` → optional entity/file transformers (chained). This is the core extension mechanism.
 
-**Search**: `/search` goes through the consumer's `search: SearchBackend` (`src/search/backend.ts`). The route validates the request against `backend.capabilities`, the backend returns ordered ids, an exact total and facets, and the route loads Records, attaches access and runs transformers. `OpenSearchBackend` (`src/search/opensearch/`) and `PostgresBackend` (`src/search/postgres/`) are the reference backends, configured by field declarations (`src/search/fields.ts`). See `docs/adr/0003-pluggable-search-backends.md`.
+**Search**: `/search` goes through the consumer's `search: SearchBackend` (`src/search/backend.ts`). The route validates the request against `backend.capabilities`, the backend returns ordered ids, an exact total and facets, and the route loads Records, attaches access and runs transformers. `OpenSearchBackend` (`src/search/opensearch/`) and `PostgresBackend` (`src/search/postgres/`) are the reference backends, configured by field declarations (`src/search/fields.ts`). Their shared contract cases are in `src/test/helpers/searchBackendContract.ts`, run against both by `src/test/integration.test.ts`. See `docs/adr/0003-pluggable-search-backends.md`.
 
 **Storage**: `storage: StorageBackend` (`src/storage/backend.ts`) has two halves: `metadata(entity)` and `content(file, entity)`, each returning a delivery (`stream`, `path`, `redirect`, or `json` for Metadata only) or `null` for a 404. The library turns the delivery into the response (`src/storage/deliver.ts`), sending HEAD the same headers as GET. `DirectoryStorage`, `S3Storage`, `OcflStorage` and `EntityMetaMetadata` (`src/storage/*/`) are the reference backends, finding items from default `meta` keys or a consumer's `locate`. See `docs/adr/0004-pluggable-storage-backends.md`.
 

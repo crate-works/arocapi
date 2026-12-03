@@ -6,7 +6,12 @@ set -e
 # The lock is inherited by the exec'd command and held until it exits.
 if command -v flock >/dev/null; then
   exec 9>/tmp/arocapi-test.lock
-  flock 9
+  if ! flock -n 9; then
+    echo 'Waiting for another checkout to finish its test run...' >&2
+    waited=$SECONDS
+    flock 9
+    echo "Waited $((SECONDS - waited))s for the test lock" >&2
+  fi
 fi
 
 docker compose -f docker-compose.test.yml up --wait --detach

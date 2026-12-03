@@ -98,6 +98,7 @@
     "test": "./scripts/setup-integration.sh vitest run",
     "test:ci": "vitest run",
     "test:failed": "./scripts/setup-integration.sh vitest run --last-failed --passWithNoTests --coverage.enabled=false",
+    "test:changed": "./scripts/setup-integration.sh vitest run --changed origin/HEAD --passWithNoTests --coverage.enabled=false",
     "test:watch": "./scripts/setup-integration.sh && vitest",
     "test:ui": "./scripts/setup-integration.sh && vitest --ui",
     "test:coverage": "./scripts/setup-integration.sh vitest run --coverage",
