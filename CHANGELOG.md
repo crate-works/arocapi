@@ -1,3 +1,9 @@
+## [5.1.0](https://github.com/crate-works/arocapi/compare/v5.0.0...v5.1.0) (2026-12-04)
+
+### Features
+
+* support RO-Crate API 0.6.0, declaring sorts for each endpoint ([#170](https://github.com/crate-works/arocapi/issues/170)) ([c1758eb](https://github.com/crate-works/arocapi/commit/c1758eb829a384b9260bf0d4119822318928a335))
+
 ## [5.0.0](https://github.com/crate-works/arocapi/compare/v4.0.1...v5.0.0) (2026-12-03)
 
 ### ⚠ BREAKING CHANGES
