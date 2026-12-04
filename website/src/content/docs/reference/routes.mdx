@@ -20,7 +20,7 @@ segment, e.g. `/entity/http%3A%2F%2Fexample.com%2Fentity%2F1`.
 
 | Method       | Path                    | Returns                                     | Guarded by           |
 | ------------ | ----------------------- | ------------------------------------------- | -------------------- |
-| `GET`        | `/capabilities`         | API version and search capabilities         | nothing              |
+| `GET`        | `/capabilities`         | API version, sorts and search capabilities  | nothing              |
 | `GET`        | `/entities`             | A page of entity Records                    | visibility           |
 | `GET`        | `/entity/:id`           | One entity Record                           | visibility           |
 | `GET`, `HEAD` | `/entity/:id/metadata` | The entity's RO-Crate metadata              | visibility, Metadata access |
@@ -41,12 +41,31 @@ Facet values a `string` facet gets by default and the most a request may ask for
 largest `offset + limit` a search may reach. Both are present only when the backend declares them. The same for every
 request.
 
+`entities.sorts` and `files.sorts` are the sorts `/entities` and `/files` accept, each with a label to show in a sort
+menu. They are the same for every backend.
+
 ```json
 {
-  "apiVersion": "0.5.0",
+  "apiVersion": "0.6.0",
   "deposit": { "supported": false },
   "tombstonePolicy": "404",
   "extensions": {},
+  "entities": {
+    "sorts": {
+      "id": { "label": "Identifier" },
+      "name": { "label": "Name" },
+      "createdAt": { "label": "Date created" },
+      "updatedAt": { "label": "Date updated" }
+    }
+  },
+  "files": {
+    "sorts": {
+      "id": { "label": "Identifier" },
+      "filename": { "label": "Filename" },
+      "createdAt": { "label": "Date created" },
+      "updatedAt": { "label": "Date updated" }
+    }
+  },
   "search": {
     "filters": { "inLanguage": { "type": "string", "label": "Language" } },
     "facets": { "inLanguage": { "label": "Language" } },
@@ -67,7 +86,7 @@ request.
 | `entityType` | URL, repeatable                      | none    | Only these entity types.                   |
 | `limit`      | integer, 1 to 1000                   | `100`   | Page size.                                 |
 | `offset`     | integer, 0 or more                   | `0`     | Entities to skip.                          |
-| `sort`       | `id`, `name`, `createdAt`, `updatedAt` | `id`  | Sort field.                                |
+| `sort`       | `id`, `name`, `createdAt`, `updatedAt` | `id`  | Sort field. Ties are by `id`, ascending.   |
 | `order`      | `asc`, `desc`                        | `asc`   | Sort direction.                            |
 
 Response: `{ total, entities }`. `total` counts Visible entities matching the query, and each entity has been through
@@ -95,7 +114,7 @@ Response: the RO-Crate metadata from the storage backend's [`metadata`](/configu
 | `memberOf` | URL                                          | none    | Only files whose entity is a member of this.  |
 | `limit`    | integer, 1 to 1000                           | `100`   | Page size.                                    |
 | `offset`   | integer, 0 or more                           | `0`     | Files to skip.                                |
-| `sort`     | `id`, `filename`, `createdAt`, `updatedAt`   | `id`    | Sort field.                                   |
+| `sort`     | `id`, `filename`, `createdAt`, `updatedAt`   | `id`    | Sort field. Ties are by `id`, ascending.      |
 | `order`    | `asc`, `desc`                                | `asc`   | Sort direction.                               |
 
 Response: `{ total, files }`, each file after the [file transformers](/configuration/transformers/#filetransformers).
@@ -124,7 +143,7 @@ JSON body:
 | `geohashPrecision` | integer, 1 to 12                                | none        | Return a geohash grid over the box; needs `boundingBox`. |
 | `limit`            | integer, 0 to 1000                              | `100`       | Page size. `0` returns no entities, only `total` and Facets. |
 | `offset`           | integer, 0 or more                              | `0`         | Hits to skip.                                   |
-| `sort`             | a sort in `/capabilities`, or `relevance`       | `relevance` | Sort field. `relevance` is best match first.    |
+| `sort`             | a sort in `search.sorts`, or `relevance`        | `relevance` | Sort field. `relevance` is best match first.    |
 | `order`            | `asc`, `desc`                                   | `asc`       | Sort direction.                                 |
 
 An undeclared filter key, sort or search type, a bad range, a range on a `string` or `boolean` filter,

@@ -219,10 +219,13 @@ searchVisibilityFilter: async ({ request }) => {
 
 ### The spec
 
-- arocapi 5.0 implements RO-Crate API v0.5.0, which adds required
+- arocapi implements RO-Crate API v0.6.0, whose `/capabilities` requires
   `search.searchTypes` (with the fields an advanced query may name),
-  `search.geo` and `search.sorts` to `/capabilities`. `relevance` is always
-  available and means best match first, stable for an empty query.
+  `search.geo` and `search.sorts`, all from the search backend. `relevance`
+  is always available and means best match first, stable for an empty query.
+- `/entities` and `/files` read the database, not the search backend, so
+  arocapi declares their fixed sorts itself, as `entities.sorts` and
+  `files.sorts`.
 - `maxResultWindow` is an optional capability: the largest `offset + limit`
   a backend serves. The route rejects a request past it with a 400 before
   calling the backend. `OpenSearchBackend` declares it from `max_result_window`

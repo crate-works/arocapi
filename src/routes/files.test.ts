@@ -140,7 +140,7 @@ describe('Files Route', () => {
       expect(response.statusCode).toBe(200);
       expect(prisma.file.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          orderBy: { filename: 'asc' },
+          orderBy: [{ filename: 'asc' }, { id: 'asc' }],
         }),
       );
     });
@@ -157,7 +157,7 @@ describe('Files Route', () => {
       expect(response.statusCode).toBe(200);
       expect(prisma.file.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          orderBy: { id: 'desc' },
+          orderBy: [{ id: 'desc' }, { id: 'asc' }],
         }),
       );
     });
@@ -212,11 +212,17 @@ describe('Files Route', () => {
       expect(body.error.code).toBe('VALIDATION_ERROR');
     });
 
-    it('should validate sort parameter', async () => {
-      const response = await fastify.inject({
-        method: 'GET',
-        url: '/files?sort=invalid',
-      });
+    it.each(['id', 'filename', 'createdAt', 'updatedAt'])('should accept the declared sort %s', async (sort) => {
+      prisma.file.findMany.mockResolvedValue([]);
+      prisma.file.count.mockResolvedValue(0);
+
+      const response = await fastify.inject({ method: 'GET', url: '/files', query: { sort } });
+
+      expect(response.statusCode).toBe(200);
+    });
+
+    it.each(['relevance', 'name'])('should reject the undeclared sort %s', async (sort) => {
+      const response = await fastify.inject({ method: 'GET', url: '/files', query: { sort } });
       const body = JSON.parse(response.body) as StandardErrorResponse;
 
       expect(response.statusCode).toBe(400);

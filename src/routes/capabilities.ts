@@ -1,8 +1,10 @@
 import type { FastifyPluginAsync } from 'fastify';
 import type { SearchBackend } from '../search/backend.js';
 import type { CacheControlConfig } from '../utils/headers.js';
+import { entitySorts } from './entities.js';
+import { fileSorts } from './files.js';
 
-const SPEC_VERSION = '0.5.0';
+const SPEC_VERSION = '0.6.0';
 
 type CapabilitiesRouteOptions = {
   search: SearchBackend;
@@ -14,6 +16,8 @@ const capabilities: FastifyPluginAsync<CapabilitiesRouteOptions> = async (fastif
     deposit: { supported: false },
     tombstonePolicy: '404',
     extensions: {},
+    entities: { sorts: entitySorts },
+    files: { sorts: fileSorts },
     search: opts.search.capabilities,
   };
 

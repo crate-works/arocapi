@@ -435,6 +435,58 @@ describe.each(['OpenSearchBackend', 'PostgresBackend'] as const)('Integration Te
     });
   });
 
+  describe('paging through records that share a sort value', () => {
+    const collection = 'http://example.com/ties';
+    const ids = [1, 2, 3, 4, 5].map((n) => `${collection}/${n}`);
+
+    beforeEach(async () => {
+      const date = new Date('2025-01-01');
+      const rows = ids.toReversed().map((id) => ({ id, createdAt: date, updatedAt: date }));
+
+      await getTestPrisma().entity.createMany({
+        data: rows.map((row) => ({
+          ...row,
+          name: 'Same',
+          description: '',
+          entityType: 'http://schema.org/MediaObject',
+          memberOf: collection,
+          metadataLicenseId: 'https://creativecommons.org/licenses/by/4.0/',
+          contentLicenseId: 'https://creativecommons.org/licenses/by/4.0/',
+        })),
+      });
+      await getTestPrisma().file.createMany({
+        data: rows.map((row) => ({ ...row, filename: 'same.wav', mediaType: 'audio/wav', size: BigInt(1) })),
+      });
+    });
+
+    const pagedIds = async (endpoint: 'entities' | 'files', sort: string, order: string) => {
+      const pages = [];
+      for (const offset of ['0', '2', '4']) {
+        const response = await getTestApp().inject({
+          method: 'GET',
+          url: `/${endpoint}`,
+          query: { memberOf: collection, sort, order, limit: '2', offset },
+        });
+        pages.push(...response.json()[endpoint].map(({ id }: { id: string }) => id));
+      }
+
+      return pages;
+    };
+
+    describe.each(['asc', 'desc'])('%s', (order) => {
+      it.each([
+        ['entities', 'name'],
+        ['entities', 'createdAt'],
+        ['entities', 'updatedAt'],
+        ['files', 'filename'],
+        ['files', 'createdAt'],
+        ['files', 'updatedAt'],
+      ] as const)('returns each of /%s once by %s, ties by id ascending', async (endpoint, sort) => {
+        expect(await pagedIds(endpoint, sort, order)).toEqual(ids);
+      });
+    });
+  });
+
   describe('POST /search', () => {
     it('should perform basic search', async () => {
       const app = getTestApp();
