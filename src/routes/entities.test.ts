@@ -67,7 +67,7 @@ describe('Entities Route', () => {
       expect(body).toMatchSnapshot();
       expect(prisma.entity.findMany).toHaveBeenCalledWith({
         where: { AND: [{}, {}] },
-        orderBy: { id: 'asc' },
+        orderBy: [{ id: 'asc' }, { id: 'asc' }],
         skip: 0,
         take: 100,
       });
@@ -88,7 +88,7 @@ describe('Entities Route', () => {
       expect(response.statusCode).toBe(200);
       expect(prisma.entity.findMany).toHaveBeenCalledWith({
         where: { AND: [{ memberOf: 'http://example.com/collection/1' }, {}] },
-        orderBy: { id: 'asc' },
+        orderBy: [{ id: 'asc' }, { id: 'asc' }],
         skip: 0,
         take: 100,
       });
@@ -109,7 +109,7 @@ describe('Entities Route', () => {
       expect(response.statusCode).toBe(200);
       expect(prisma.entity.findMany).toHaveBeenCalledWith({
         where: { AND: [{ entityType: { in: ['http://pcdm.org/models#Collection'] } }, {}] },
-        orderBy: { id: 'asc' },
+        orderBy: [{ id: 'asc' }, { id: 'asc' }],
         skip: 0,
         take: 100,
       });
@@ -132,7 +132,7 @@ describe('Entities Route', () => {
         where: {
           AND: [{ entityType: { in: ['http://pcdm.org/models#Collection', 'http://pcdm.org/models#Object'] } }, {}],
         },
-        orderBy: { id: 'asc' },
+        orderBy: [{ id: 'asc' }, { id: 'asc' }],
         skip: 0,
         take: 100,
       });
@@ -154,7 +154,7 @@ describe('Entities Route', () => {
       expect(response.statusCode).toBe(200);
       expect(prisma.entity.findMany).toHaveBeenCalledWith({
         where: { AND: [{}, {}] },
-        orderBy: { id: 'asc' },
+        orderBy: [{ id: 'asc' }, { id: 'asc' }],
         skip: 10,
         take: 50,
       });
@@ -176,7 +176,7 @@ describe('Entities Route', () => {
       expect(response.statusCode).toBe(200);
       expect(prisma.entity.findMany).toHaveBeenCalledWith({
         where: { AND: [{}, {}] },
-        orderBy: { name: 'desc' },
+        orderBy: [{ name: 'desc' }, { id: 'asc' }],
         skip: 0,
         take: 100,
       });
@@ -197,7 +197,7 @@ describe('Entities Route', () => {
       expect(response.statusCode).toBe(200);
       expect(prisma.entity.findMany).toHaveBeenCalledWith({
         where: { AND: [{}, {}] },
-        orderBy: { id: 'asc' },
+        orderBy: [{ id: 'asc' }, { id: 'asc' }],
         skip: 0,
         take: 100,
       });
@@ -214,6 +214,22 @@ describe('Entities Route', () => {
       expect(response.statusCode).toBe(500);
       const body = JSON.parse(response.body);
       expect(body).toMatchSnapshot();
+    });
+
+    it.each(['id', 'name', 'createdAt', 'updatedAt'])('should accept the declared sort %s', async (sort) => {
+      prisma.entity.findMany.mockResolvedValue([]);
+      prisma.entity.count.mockResolvedValue(0);
+
+      const response = await fastify.inject({ method: 'GET', url: '/entities', query: { sort } });
+
+      expect(response.statusCode).toBe(200);
+    });
+
+    it.each(['relevance', 'filename'])('should reject the undeclared sort %s', async (sort) => {
+      const response = await fastify.inject({ method: 'GET', url: '/entities', query: { sort } });
+
+      expect(response.statusCode).toBe(400);
+      expect(response.json().error.code).toBe('VALIDATION_ERROR');
     });
 
     it('should validate limit parameter bounds', async () => {

@@ -7,6 +7,13 @@ import type { AccessFunction } from '../types/access.js';
 import type { EntityTransformer } from '../types/transformers.js';
 import type { EntityVisibilityFilter } from '../types/visibility.js';
 
+export const entitySorts = {
+  id: { label: 'Identifier' },
+  name: { label: 'Name' },
+  createdAt: { label: 'Date created' },
+  updatedAt: { label: 'Date updated' },
+};
+
 const querySchema = z.object({
   memberOf: z.url().optional(),
   entityType: z
@@ -21,7 +28,7 @@ const querySchema = z.object({
     .pipe(z.array(z.url())),
   limit: z.coerce.number().int().min(1).max(1000).default(100),
   offset: z.coerce.number().int().min(0).default(0),
-  sort: z.enum(['id', 'name', 'createdAt', 'updatedAt']).default('id'),
+  sort: z.enum(Object.keys(entitySorts) as (keyof typeof entitySorts)[]).default('id'),
   order: z.enum(['asc', 'desc']).default('asc'),
 });
 
@@ -63,9 +70,7 @@ const entities: FastifyPluginAsync<EntitiesRouteOptions> = async (fastify, opts)
       const [dbEntities, total] = await Promise.all([
         prisma.entity.findMany({
           where: visibleWhere,
-          orderBy: {
-            [sort]: order,
-          },
+          orderBy: [{ [sort]: order }, { id: 'asc' }],
           skip: offset,
           take: limit,
         }),

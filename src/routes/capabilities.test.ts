@@ -35,7 +35,7 @@ describe('Capabilities Route', () => {
   });
 
   describe('GET /capabilities', () => {
-    it('reports RO-Crate API v0.5.0 with the search backend capabilities', async () => {
+    it("reports RO-Crate API v0.6.0 with each endpoint's sorts and the search backend capabilities", async () => {
       await registerApp({
         search: fakeSearchBackend(
           capabilitiesFromFields({
@@ -50,10 +50,26 @@ describe('Capabilities Route', () => {
 
       expect(statusCode).toBe(200);
       expect(body).toEqual({
-        apiVersion: '0.5.0',
+        apiVersion: '0.6.0',
         deposit: { supported: false },
         tombstonePolicy: '404',
         extensions: {},
+        entities: {
+          sorts: {
+            id: { label: 'Identifier' },
+            name: { label: 'Name' },
+            createdAt: { label: 'Date created' },
+            updatedAt: { label: 'Date updated' },
+          },
+        },
+        files: {
+          sorts: {
+            id: { label: 'Identifier' },
+            filename: { label: 'Filename' },
+            createdAt: { label: 'Date created' },
+            updatedAt: { label: 'Date updated' },
+          },
+        },
         search: {
           filters: { inLanguage: { type: 'string', label: 'Language' } },
           facets: { inLanguage: { label: 'Language' } },
