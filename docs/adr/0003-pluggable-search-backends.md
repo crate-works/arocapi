@@ -198,7 +198,10 @@ searchVisibilityFilter: async ({ request }) => {
   passed with the library's `arocapi_` analysis added (which splits text at
   punctuation) when `createIndex()` creates the index and otherwise
   ignored, except that `createIndex()` throws on an existing index whose
-  `max_result_window` is smaller than the declared `maxResultWindow`.
+  `max_result_window` is smaller than the declared `maxResultWindow`, or
+  whose `arocapi_` analysis settings differ from the library's, since an
+  index analysed one way and searched another quietly misses results; the
+  consumer deletes the index and indexes again.
   arocapi checks only that `max_result_window` is a positive integer;
   OpenSearch's errors reach the consumer.
 - The Postgres backend's search table, `EntitySearch`, ships in the shared

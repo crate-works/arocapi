@@ -88,22 +88,44 @@ const WORDS_ANALYSIS = {
   },
 } satisfies IndexSettings['analysis'];
 
+const flatSettings = (value: unknown, path: string[] = []): [string, unknown][] => {
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    return Object.entries(value).flatMap(([key, child]) => flatSettings(child, [...path, key]));
+  }
+  const key = path.join('.');
+
+  return [[key.startsWith('index.') ? key : `index.${key}`, value]];
+};
+
+const WORDS_FLAT = Object.fromEntries(flatSettings({ analysis: WORDS_ANALYSIS }));
+
+const WORDS_SETTINGS = Object.fromEntries(
+  Object.entries(WORDS_FLAT).map(([key, value]) => [key, Array.isArray(value) ? value.map(String) : String(value)]),
+);
+
+const WORDS_COMPONENTS = Object.entries(WORDS_ANALYSIS).flatMap(([kind, components]) =>
+  Object.keys(components).map((name) => `index.analysis.${kind}.${name}.`),
+);
+
+const isWordsSetting = (key: string) => WORDS_COMPONENTS.some((component) => key.startsWith(component));
+
+const firstDifference = (expected: Record<string, unknown>, actual: Record<string, unknown>) => {
+  const key = [...new Set([...Object.keys(expected), ...Object.keys(actual)])].find(
+    (name) => !isDeepStrictEqual(expected[name], actual[name]),
+  );
+  if (key === undefined) {
+    return undefined;
+  }
+
+  return { key, values: `${JSON.stringify(actual[key] ?? null)} instead of ${JSON.stringify(expected[key] ?? null)}` };
+};
+
 const WORDS_FORM = { type: 'text', analyzer: 'arocapi_words', search_analyzer: 'arocapi_search_words' };
 
-const settingsWith = (indexSettings: IndexSettings | undefined): IndexSettings => {
-  const { analysis } = indexSettings ?? {};
-
-  return {
-    ...indexSettings,
-    analysis: {
-      ...analysis,
-      char_filter: { ...analysis?.char_filter, ...WORDS_ANALYSIS.char_filter },
-      tokenizer: { ...analysis?.tokenizer, ...WORDS_ANALYSIS.tokenizer },
-      filter: { ...analysis?.filter, ...WORDS_ANALYSIS.filter },
-      analyzer: { ...analysis?.analyzer, ...WORDS_ANALYSIS.analyzer },
-    },
-  };
-};
+const settingsWith = (indexSettings: IndexSettings | undefined): IndexSettings => ({
+  ...Object.fromEntries(flatSettings(indexSettings ?? {}).filter(([key]) => !isWordsSetting(key))),
+  ...WORDS_FLAT,
+});
 
 const mappingFor = (declaration: FieldDeclaration) => {
   const { type } = declaration;
@@ -398,8 +420,9 @@ export const OpenSearchBackend = <const Fields extends FieldDeclarations>({
 
     /**
      * Create the index with a mapping built from the field declarations
-     * Does nothing if it exists with that mapping, and throws, naming the field, if it exists with another, or naming
-     * both values if its max_result_window is smaller than the declared maxResultWindow
+     * Does nothing if it exists with that mapping, and throws, naming the field, if it exists with another, naming the
+     * setting if its arocapi_ analysis differs from the library's, or naming both values if its max_result_window is
+     * smaller than the declared maxResultWindow
      */
     createIndex: async () => {
       const { body: exists } = await client.indices.exists({ index: indexName });
@@ -414,14 +437,22 @@ export const OpenSearchBackend = <const Fields extends FieldDeclarations>({
 
       const { body } = await client.indices.get({ index: indexName, flat_settings: true, include_defaults: true });
       const { mappings, settings, defaults } = body[indexName];
-      const existing = (mappings?.properties ?? {}) as Record<string, unknown>;
-      const differing = [...new Set([...Object.keys(properties), ...Object.keys(existing)])].find(
-        (name) => !isDeepStrictEqual(properties[name], existing[name]),
-      );
-      if (differing) {
+      const mapping = firstDifference(properties, (mappings?.properties ?? {}) as Record<string, unknown>);
+      if (mapping) {
         throw new Error(
-          `Index "${indexName}" exists with a different mapping for field "${differing}" than its declaration: ` +
-            `${JSON.stringify(existing[differing] ?? null)} instead of ${JSON.stringify(properties[differing] ?? null)}`,
+          `Index "${indexName}" exists with a different mapping for field "${mapping.key}" than its declaration: ` +
+            mapping.values,
+        );
+      }
+
+      const analysis = firstDifference(
+        WORDS_SETTINGS,
+        Object.fromEntries(Object.entries({ ...settings }).filter(([key]) => isWordsSetting(key))),
+      );
+      if (analysis) {
+        throw new Error(
+          `Index "${indexName}" exists with a different analysis setting "${analysis.key}" than the library's: ` +
+            analysis.values,
         );
       }
 
