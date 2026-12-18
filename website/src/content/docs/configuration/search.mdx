@@ -100,14 +100,18 @@ Delete the index and index your entities again to apply a change. `index` doesn'
 [Words](#words) says: a character filter joins the parts of a word with `_`, so OpenSearch's standard tokeniser keeps
 it whole, then a `word_delimiter_graph` filter splits it while also keeping the whole word. `createIndex()` adds the
 library's `arocapi_` analysers, tokeniser and filters to the `analysis` settings beside your own, and replaces any of
-yours with the same names.
+yours with the same names. On an existing index, `createIndex()` throws, naming the setting and both values, if any
+setting of those `arocapi_` components differs from the library's, such as on an index built by an earlier release
+that analysed words differently. Delete the index and index your entities again, as for a changed declaration. Your own
+analysis components are left alone.
 
 `indexSettings` go to OpenSearch, with the library's analysis added, as the new index's `settings`, so you can set
 replicas, the refresh interval or the result window without an index template. arocapi checks only that
 `max_result_window` is a positive integer: a setting OpenSearch rejects, or one that conflicts with the mapping, fails
 `createIndex()` with OpenSearch's own error. On an existing index `createIndex()` ignores them, so you can change settings on a live index through
 OpenSearch, except `max_result_window`: if the index's is smaller than the backend's, `createIndex()` throws naming
-both values. A larger one, such as from an index template, is fine.
+both values. A larger one, such as from an index template, is fine. Changing the library's `arocapi_` analysis on a
+live index also makes `createIndex()` throw, as above.
 
 ```ts
 OpenSearchBackend({

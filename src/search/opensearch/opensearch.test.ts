@@ -1,4 +1,5 @@
 import { Client } from '@opensearch-project/opensearch';
+import type { IndexSettings } from '@opensearch-project/opensearch/api/_types/indices._common.js';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { describeSearchBackendWrites } from '../../test/helpers/searchBackendWrite.js';
 import { SearchQueryError, type SearchRequest } from '../backend.js';
@@ -187,6 +188,95 @@ describe('OpenSearchBackend', () => {
       await expect(wider.createIndex()).rejects.toThrow(
         `Index "${indexName}" exists with a max_result_window of 10000, smaller than the declared maxResultWindow of 50000`,
       );
+    });
+
+    const changeSettings = async (settings: Record<string, unknown>) => {
+      await client.indices.close({ index: indexName });
+      await client.indices.putSettings({ index: indexName, body: settings });
+      await client.indices.open({ index: indexName });
+    };
+
+    it('throws, naming the setting and both values, when a library analysis setting differs', async () => {
+      await OpenSearchBackend({ client, fields, indexName }).createIndex();
+      await changeSettings({ analysis: { filter: { arocapi_split: { split_on_numerics: true } } } });
+
+      await expect(OpenSearchBackend({ client, fields, indexName }).createIndex()).rejects.toThrow(
+        `Index "${indexName}" exists with a different analysis setting ` +
+          `"index.analysis.filter.arocapi_split.split_on_numerics" than the library's: "true" instead of "false"`,
+      );
+    });
+
+    it('throws when the index has a library analysis setting the library does not', async () => {
+      await OpenSearchBackend({ client, fields, indexName }).createIndex();
+      await changeSettings({ analysis: { filter: { arocapi_split: { catenate_words: true } } } });
+
+      await expect(OpenSearchBackend({ client, fields, indexName }).createIndex()).rejects.toThrow(
+        '"index.analysis.filter.arocapi_split.catenate_words" than the library\'s: "true" instead of null',
+      );
+    });
+
+    it('throws when the index lacks a library analysis setting', async () => {
+      const create = vi.fn().mockResolvedValue({ body: {} });
+      const exists = vi.fn().mockResolvedValue({ body: false });
+      await OpenSearchBackend({
+        client: { indices: { exists, create } } as unknown as Client,
+        fields,
+        indexName,
+      }).createIndex();
+      const { body } = structuredClone(create.mock.calls[0][0]);
+      delete body.settings['index.analysis.tokenizer.arocapi_standard.max_token_length'];
+      await client.indices.create({ index: indexName, body });
+
+      await expect(OpenSearchBackend({ client, fields, indexName }).createIndex()).rejects.toThrow(
+        '"index.analysis.tokenizer.arocapi_standard.max_token_length" than the library\'s: null instead of "4096"',
+      );
+    });
+
+    it.each<[string, IndexSettings]>([
+      ['flat with index.', { 'index.analysis.filter.arocapi_split.catenate_words': true }],
+      ['flat without index.', { 'analysis.filter.arocapi_split.catenate_words': true }],
+      ['partly flat', { 'analysis.filter': { arocapi_split: { type: 'word_delimiter_graph', catenate_words: true } } }],
+      [
+        'nested under index',
+        { index: { analysis: { filter: { arocapi_split: { type: 'word_delimiter_graph', catenate_words: true } } } } },
+      ],
+    ])('replaces an arocapi_ analysis setting given %s, so the index is accepted again', async (_form, settings) => {
+      const backend = OpenSearchBackend({ client, fields, indexName, indexSettings: settings });
+      await backend.createIndex();
+
+      await expect(backend.createIndex()).resolves.toBeUndefined();
+    });
+
+    it("keeps the indexSettings' own analysis given in different forms", async () => {
+      await OpenSearchBackend({
+        client,
+        fields,
+        indexName,
+        indexSettings: {
+          analysis: { normalizer: { lower: { type: 'custom', filter: ['lowercase'] } } },
+          index: { analysis: { normalizer: { folded: { type: 'custom', filter: ['asciifolding'] } } } },
+        },
+      }).createIndex();
+
+      expect(await settingsOf()).toMatchObject({
+        'index.analysis.normalizer.lower.type': 'custom',
+        'index.analysis.normalizer.folded.type': 'custom',
+      });
+    });
+
+    it("ignores the indexSettings' own analysis on an existing index", async () => {
+      const withFilter = (max: number) =>
+        OpenSearchBackend({
+          client,
+          fields,
+          indexName,
+          indexSettings: { analysis: { filter: { short: { type: 'length', max } } } },
+        });
+      await withFilter(5).createIndex();
+
+      await expect(withFilter(5).createIndex()).resolves.toBeUndefined();
+      await expect(withFilter(10).createIndex()).resolves.toBeUndefined();
+      await expect(OpenSearchBackend({ client, fields, indexName }).createIndex()).resolves.toBeUndefined();
     });
 
     it('accepts an existing index whose max_result_window is larger than the maxResultWindow', async () => {
