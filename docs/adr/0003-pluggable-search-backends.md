@@ -195,7 +195,8 @@ searchVisibilityFilter: async ({ request }) => {
   mapping differs. It takes an `indexName` option, defaulting to `entities`,
   and a `refresh` option for its bulk writes, defaulting to `false`.
 - `OpenSearchBackend` takes `indexSettings`, OpenSearch's own index settings,
-  passed unchanged when `createIndex()` creates the index and otherwise
+  passed with the library's `arocapi_` analysis added (which splits text at
+  punctuation) when `createIndex()` creates the index and otherwise
   ignored, except that `createIndex()` throws on an existing index whose
   `max_result_window` is smaller than the declared `maxResultWindow`.
   arocapi checks only that `max_result_window` is a positive integer;

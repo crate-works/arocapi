@@ -1,7 +1,55 @@
 import { type Sql, sqltag as sql } from '@prisma/client/runtime/client';
 import { type FieldDeclarations, type FieldType, type Scalar, toWire } from '../fields.js';
 
-export const TEXT_SEARCH_CONFIG = sql`'simple'::regconfig`;
+const TEXT_SEARCH_CONFIG = sql`'simple'::regconfig`;
+
+// Postgres keeps `song.wav` or `NT1-009` as one word, so words are split at ASCII punctuation, in values and queries
+const PUNCTUATION = '[!-/:-@[-`{-~]+';
+const PUNCTUATION_RUNS = new RegExp(PUNCTUATION, 'g');
+
+const splitWords = (text: string) => text.replace(PUNCTUATION_RUNS, ' ').trim();
+
+export const stringsAt = (path: string) => `${path} ? (@.type() == "string")`;
+
+/** The words of the strings a `stringsAt` path finds in a search document's values, split at punctuation */
+export const wordsAt = (path: Sql) => sql`to_tsvector(${TEXT_SEARCH_CONFIG}, (
+  SELECT coalesce(jsonb_agg(regexp_replace(item.value #>> '{}', ${PUNCTUATION}::text, ' ', 'g') ORDER BY item.n), '[]')
+  FROM jsonb_path_query(docs."values", (${path})::jsonpath) WITH ORDINALITY AS item(value, n)
+))`;
+
+// Quoted, so a word split into parts stays a phrase; a quote left open runs to the end, as Postgres reads it
+const websearchWords = (query: string) =>
+  query.replace(/-?"[^"]*"?|[^\s"]+/g, (piece) => {
+    const [, not, quoted, word] = /^(-?)(")?(.*)$/s.exec(piece) as RegExpExecArray;
+    if (quoted) {
+      return `${not}"${splitWords(word.replaceAll('"', ''))}"`;
+    }
+    const parts = splitWords(word);
+
+    return parts === word ? piece : parts && `${not}"${parts}"`;
+  });
+
+/**
+ * A text query, parsed as `websearch_to_tsquery` (`websearch`), `plainto_tsquery` (`plain`) or `phraseto_tsquery`
+ * (`phrase`) would, with each word that has punctuation in it a phrase of its parts
+ * Postgres parses it once while planning, so it can use the text indexes
+ */
+export const textQuery = (parser: 'websearch' | 'plain' | 'phrase', text: string) => {
+  if (parser === 'phrase') {
+    return sql`phraseto_tsquery(${TEXT_SEARCH_CONFIG}, ${splitWords(text)}::text)`;
+  }
+  const query =
+    parser === 'websearch'
+      ? websearchWords(text)
+      : text
+          .split(/\s+/)
+          .map(splitWords)
+          .filter(Boolean)
+          .map((word) => `"${word}"`)
+          .join(' ');
+
+  return sql`websearch_to_tsquery(${TEXT_SEARCH_CONFIG}, ${query}::text)`;
+};
 
 const isLabelled = (fields: FieldDeclarations, field: string) => fields[field]?.type === 'labelled';
 

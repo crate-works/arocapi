@@ -179,6 +179,38 @@ describe('PostgresBackend', () => {
     expect((await readRow('http://example.com/1'))?.geohash).toMatch(/^u4pruydqqvj[0-9b-hjkmnp-z]$/);
   });
 
+  it.each([
+    ['a phrase with punctuation in it', '"with Mary.mp3"', ['http://example.com/1']],
+    ['a phrase left open', '"Mary.mp3', ['http://example.com/1']],
+    ['a negated word with punctuation in it', 'wav -song.wav', ['http://example.com/2']],
+    ['a negated word without', 'wav -mary', ['http://example.com/2']],
+    ['a negated phrase', 'wav -"NT1 009"', []],
+    ['a negated phrase with punctuation in it', '-"with Mary.mp3" wav', ['http://example.com/2']],
+    ['a word that is or once split, not the operator', 'Mary (or) NT1-009', []],
+    ['either word', 'Mary.mp3 or NT1-009', ['http://example.com/1', 'http://example.com/2']],
+    ['a word of only punctuation, ignored', 'Mary - .', ['http://example.com/1']],
+  ])('keeps the web search syntax around words split at punctuation: %s', async (_case, query, expected) => {
+    await reset(['http://example.com/1', 'http://example.com/2']);
+    const backend = PostgresBackend({ prisma, fields });
+    await backend.index([
+      { id: 'http://example.com/1', name: 'Interview with Mary.mp3' },
+      { id: 'http://example.com/2', name: 'NT1-009-A.wav' },
+    ]);
+
+    const { hits } = await backend.search({
+      searchType: 'basic',
+      query,
+      filters: { terms: {}, ranges: {} },
+      limit: 10,
+      offset: 0,
+      sort: 'relevance',
+      order: 'desc',
+      visibility: {},
+    });
+
+    expect(hits.map(({ id }) => id).sort()).toEqual(expected);
+  });
+
   it('throws a SearchQueryError for a query deeper than Postgres can run', async () => {
     const advanced = { name: { type: 'text', advanced: true } } satisfies FieldDeclarations;
     let query: AdvancedQuery = { type: 'match', field: 'name', value: 'one', phrase: false };

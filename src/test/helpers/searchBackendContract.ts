@@ -921,6 +921,57 @@ export const describeSearchBackendContract = <Backend extends SearchBackend>(
       });
     });
 
+    describe('words joined by punctuation', () => {
+      const wordFields = {
+        name: { type: 'text', advanced: true },
+        inLanguage: { type: 'labelled', advanced: true, basic: true },
+      } satisfies FieldDeclarations;
+
+      const wordDocs: SearchDocument<typeof wordFields>[] = [
+        { id: id(1), name: 'song.wav' },
+        { id: id(2), name: 'my-song.wav' },
+        { id: id(3), name: 'song_01.wav' },
+        { id: id(4), name: 'NT1-009-A.wav' },
+        { id: id(5), name: 'wav song.txt' },
+        { id: id(6), name: 'Interview with Mary.mp3', inLanguage: { value: 'http://lang/x', label: 'Torres.Strait' } },
+        { id: id(7), name: 'NT2-009-B.mp3' },
+        { id: id(8), name: '009 NT1 notes' },
+        { id: id(9), name: `${'a'.repeat(250)}-elephant` },
+      ];
+
+      const found = async (payload: object) => (await ids(payload)).sort();
+
+      it.each([
+        ['song', [1, 2, 3, 5]],
+        ['wav', [1, 2, 3, 4, 5]],
+        ['Mary', [6]],
+        ['interview mary', [6]],
+        ['NT1-009', [4]],
+        ['song.wav', [1, 2]],
+        ['NT1-009-A.wav', [4]],
+        ['elephant', [9]],
+        ['Strait', [6]],
+      ])('finds %s in basic search', async (query, expected) => {
+        await load(wordFields, wordDocs);
+
+        expect(await found({ query })).toEqual(expected.map(id).sort());
+      });
+
+      it.each([
+        ['name:song', [1, 2, 3, 5]],
+        ['name:wav', [1, 2, 3, 4, 5]],
+        ['name:Mary', [6]],
+        ['name:NT1-009', [4]],
+        ['name:song.wav', [1, 2]],
+        ['name:"with Mary.mp3"', [6]],
+        ['inLanguage:Strait', [6]],
+      ])('finds %s in advanced search', async (query, expected) => {
+        await load(wordFields, wordDocs);
+
+        expect(await found({ searchType: 'advanced', query })).toEqual(expected.map(id).sort());
+      });
+    });
+
     describe('labelled search', () => {
       const searchFields = {
         title: { type: 'text', weight: 4 },
