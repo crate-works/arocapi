@@ -123,6 +123,43 @@ describe('OpenSearchBackend', () => {
       });
     });
 
+    it("keeps the indexSettings' own analysis beside the library's", async () => {
+      await OpenSearchBackend({
+        client,
+        fields,
+        indexName,
+        indexSettings: {
+          analysis: {
+            filter: { short: { type: 'length', max: 5 } },
+            analyzer: { mine: { type: 'custom', tokenizer: 'whitespace', filter: ['short'] } },
+          },
+        },
+      }).createIndex();
+
+      expect(await settingsOf()).toMatchObject({
+        'index.analysis.filter.short.type': 'length',
+        'index.analysis.analyzer.mine.tokenizer': 'whitespace',
+        'index.analysis.filter.arocapi_split.type': 'word_delimiter_graph',
+        'index.analysis.analyzer.arocapi_words.tokenizer': 'arocapi_standard',
+      });
+    });
+
+    it('throws, naming the field, on an index whose text fields predate splitting at punctuation', async () => {
+      await client.indices.create({
+        index: indexName,
+        body: {
+          mappings: {
+            dynamic: 'strict',
+            properties: { id: { type: 'keyword' }, name: { type: 'text', fields: { exact: { type: 'keyword' } } } },
+          },
+        },
+      });
+
+      await expect(
+        OpenSearchBackend({ client, fields: { name: { type: 'text' } }, indexName }).createIndex(),
+      ).rejects.toThrow('"name"');
+    });
+
     it('ignores the indexSettings of an existing index with the same max_result_window', async () => {
       await OpenSearchBackend({
         client,

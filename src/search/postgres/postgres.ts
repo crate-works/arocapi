@@ -21,7 +21,7 @@ import { checkSearchVisibility } from '../visibility.js';
 import { advancedQueryFor } from './advanced.js';
 import { labelledBuckets, valueBuckets, yearBuckets } from './facets.js';
 import { boundingBoxCondition, geohash, geohashGrid } from './geo.js';
-import { sortKey, TEXT_SEARCH_CONFIG, textPath } from './values.js';
+import { sortKey, stringsAt, textPath, textQuery, wordsAt } from './values.js';
 import { visibilityCondition } from './visibility.js';
 
 /**
@@ -58,11 +58,9 @@ export const PostgresBackend = <const Fields extends FieldDeclarations>({
   const textFields = Object.entries(fields)
     .filter(([, { type, advanced }]) => type === 'text' || (type === 'labelled' && advanced))
     .map(([name]) => name);
-  const fieldText = (path: Sql | string) =>
-    sql`to_tsvector(${TEXT_SEARCH_CONFIG}, jsonb_path_query_array(docs."values", ${path}::jsonpath))`;
-
   const basicVectors = basic.map(
-    ({ name, weight }) => sql`setweight(${fieldText(textPath(fields, name))}, ${WEIGHT_LABELS[weight - 1]}::"char")`,
+    ({ name, weight }) =>
+      sql`setweight(${wordsAt(sql`${stringsAt(textPath(fields, name))}::text`)}, ${WEIGHT_LABELS[weight - 1]}::"char")`,
   );
   const basicVector = basicVectors.length > 0 ? join(basicVectors, ' || ') : sql`''::tsvector`;
 
@@ -72,8 +70,8 @@ export const PostgresBackend = <const Fields extends FieldDeclarations>({
       '''' || replace(replace(field || '.' || lexeme, '\\', '\\\\'), '''', '''''') || ''':' || array_to_string(positions, ','),
       ' '
     ), '')::tsvector
-    FROM unnest(${textFields}::text[], ${textFields.map((name) => textPath(fields, name))}::text[]) AS text(field, path),
-      unnest(${fieldText(sql`path`)})
+    FROM unnest(${textFields}::text[], ${textFields.map((name) => stringsAt(textPath(fields, name)))}::text[]) AS text(field, path),
+      unnest(${wordsAt(sql`path`)})
   )`;
 
   const facetBuckets = ({ facetSizes }: SearchRequest) =>
@@ -96,7 +94,7 @@ export const PostgresBackend = <const Fields extends FieldDeclarations>({
     if (request.query.trim() === '') {
       return { condition: sql`TRUE`, rank: sql`0` };
     }
-    const tsquery = sql`websearch_to_tsquery(${TEXT_SEARCH_CONFIG}, ${request.query}::text)`;
+    const tsquery = textQuery('websearch', request.query);
 
     const isId = sql`search.id = ${request.query}::text`;
 

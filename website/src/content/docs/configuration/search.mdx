@@ -72,6 +72,13 @@ value type fails to compile.
 
 To rebuild an index, loop `index` over your entities.
 
+### Words
+
+Both backends split `text` values, and the labels of `labelled` fields, into words at spaces and at punctuation, and
+split a query the same way. So `Mary` finds "Interview with Mary.mp3", and `wav` finds "song_01.wav". A query word
+with punctuation in it matches its parts in order: `NT1-009` finds "NT1-009-A.wav", and `song.wav` finds
+"my-song.wav" but not "wav song.txt". A small word such as `2` also finds "ver 1.2.3".
+
 ## `OpenSearchBackend`
 
 Import it from `arocapi/search/opensearch`. It needs `@opensearch-project/opensearch` installed, an optional peer dependency.
@@ -89,10 +96,16 @@ Import it from `arocapi/search/opensearch`. It needs `@opensearch-project/opense
 mapping, and throws, naming the field, if it exists with another, so a changed declaration never mis-indexes silently.
 Delete the index and index your entities again to apply a change. `index` doesn't check that the entities exist.
 
-`indexSettings` go to OpenSearch unchanged as the new index's `settings`, so you can set replicas, the refresh
-interval or the result window without an index template. arocapi checks only that `max_result_window` is a positive
-integer: a setting OpenSearch rejects, or one that conflicts with the mapping, fails `createIndex()` with OpenSearch's
-own error. On an existing index `createIndex()` ignores them, so you can change settings on a live index through
+`text` fields, and labels' `label.text`, use the `arocapi_words` analyser, which splits at punctuation as
+[Words](#words) says: a character filter joins the parts of a word with `_`, so OpenSearch's standard tokeniser keeps
+it whole, then a `word_delimiter_graph` filter splits it while also keeping the whole word. `createIndex()` adds the
+library's `arocapi_` analysers, tokeniser and filters to the `analysis` settings beside your own, and replaces any of
+yours with the same names.
+
+`indexSettings` go to OpenSearch, with the library's analysis added, as the new index's `settings`, so you can set
+replicas, the refresh interval or the result window without an index template. arocapi checks only that
+`max_result_window` is a positive integer: a setting OpenSearch rejects, or one that conflicts with the mapping, fails
+`createIndex()` with OpenSearch's own error. On an existing index `createIndex()` ignores them, so you can change settings on a live index through
 OpenSearch, except `max_result_window`: if the index's is smaller than the backend's, `createIndex()` throws naming
 both values. A larger one, such as from an index template, is fine.
 
@@ -159,6 +172,10 @@ them. `searchExtra` is empty.
 
 Geo filters on Postgres's built-in `point` type with a GiST index, and counts the geohash grid by prefixes of each
 entity's stored geohash, so it needs no PostGIS.
+
+`PostgresBackend` stores each value's words with its punctuation turned into spaces, and splits each query word at
+punctuation into a phrase of its parts, as [Words](#words) says. Unlike OpenSearch, it also splits the words of
+`keyword` fields in basic search.
 
 An [advanced query](/reference/search-queries/) runs over the same `simple` words: `field: words` needs every word
 in that field, a quoted phrase needs them in order (`phraseto_tsquery`), a `date` matches the

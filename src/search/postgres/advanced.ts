@@ -2,7 +2,7 @@ import { join, type Sql, sqltag as sql } from '@prisma/client/runtime/client';
 import { matchedDateSpan } from '../advanced.js';
 import { type AdvancedQuery, SearchQueryError } from '../backend.js';
 import type { FieldDeclarations, FieldType } from '../fields.js';
-import { fieldValue, parameter, TEXT_SEARCH_CONFIG, valueEquals, valuesOf } from './values.js';
+import { fieldValue, parameter, textQuery, valueEquals, valuesOf } from './values.js';
 
 // A tsquery's lexemes as text: single-quoted, with quotes doubled
 const LEXEME = "'((?:[^']|'')*)'";
@@ -33,9 +33,7 @@ export const advancedQueryFor = (query: AdvancedQuery, fields: FieldDeclarations
   const ranked: Sql[] = [];
 
   const tsquery = (field: string, value: string, phrase: boolean) => {
-    const parsed = phrase
-      ? sql`phraseto_tsquery(${TEXT_SEARCH_CONFIG}, ${value}::text)`
-      : sql`plainto_tsquery(${TEXT_SEARCH_CONFIG}, ${value}::text)`;
+    const parsed = textQuery(phrase ? 'phrase' : 'plain', value);
 
     return sql`regexp_replace(${parsed}::text, ${LEXEME}::text, ${`'${field}.\\1'`}::text, 'g')::tsquery`;
   };

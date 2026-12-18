@@ -38,7 +38,10 @@ export type OpenSearchBackendOptions<Fields extends FieldDeclarations> = {
   fields: Fields;
   /** Default `entities` */
   indexName?: string;
-  /** OpenSearch's own index settings, passed unchanged as `settings` when `createIndex()` creates the index */
+  /**
+   * OpenSearch's own index settings, used as `settings` when `createIndex()` creates the index, with the library's
+   * `analysis` added: its `arocapi_` analysers, tokeniser and filters replace any of yours with the same names
+   */
   indexSettings?: IndexSettings;
   /** Passed to each bulk `index` and `remove`. Default `false` */
   refresh?: boolean | 'wait_for';
@@ -48,11 +51,65 @@ export type OpenSearchBackendOptions<Fields extends FieldDeclarations> = {
 
 const EXACT_FORM = { exact: { type: 'keyword', ignore_above: MAX_EXACT_LENGTH } };
 
+// The standard tokeniser keeps `song.wav` whole but splits `NT1-009` apart, so punctuation inside a word becomes `_`,
+// which it keeps, and the word is then split there too, keeping it whole, so a query's parts match in order
+const WORDS_ANALYSIS = {
+  char_filter: {
+    arocapi_join: {
+      type: 'pattern_replace',
+      pattern: '(?<=[\\p{L}\\p{N}])[!-/:-@\\[-`{-~]+(?=[\\p{L}\\p{N}])',
+      replacement: '_',
+    },
+  },
+  // The standard tokeniser cuts words at 255 characters, which a long joined word could reach
+  tokenizer: { arocapi_standard: { type: 'standard', max_token_length: 4096 } },
+  filter: {
+    arocapi_split: {
+      type: 'word_delimiter_graph',
+      preserve_original: true,
+      split_on_case_change: false,
+      split_on_numerics: false,
+      stem_english_possessive: false,
+    },
+  },
+  analyzer: {
+    arocapi_words: {
+      type: 'custom',
+      char_filter: ['arocapi_join'],
+      tokenizer: 'arocapi_standard',
+      filter: ['arocapi_split', 'lowercase', 'flatten_graph'],
+    },
+    arocapi_search_words: {
+      type: 'custom',
+      char_filter: ['arocapi_join'],
+      tokenizer: 'arocapi_standard',
+      filter: ['arocapi_split', 'lowercase'],
+    },
+  },
+} satisfies IndexSettings['analysis'];
+
+const WORDS_FORM = { type: 'text', analyzer: 'arocapi_words', search_analyzer: 'arocapi_search_words' };
+
+const settingsWith = (indexSettings: IndexSettings | undefined): IndexSettings => {
+  const { analysis } = indexSettings ?? {};
+
+  return {
+    ...indexSettings,
+    analysis: {
+      ...analysis,
+      char_filter: { ...analysis?.char_filter, ...WORDS_ANALYSIS.char_filter },
+      tokenizer: { ...analysis?.tokenizer, ...WORDS_ANALYSIS.tokenizer },
+      filter: { ...analysis?.filter, ...WORDS_ANALYSIS.filter },
+      analyzer: { ...analysis?.analyzer, ...WORDS_ANALYSIS.analyzer },
+    },
+  };
+};
+
 const mappingFor = (declaration: FieldDeclaration) => {
   const { type } = declaration;
   switch (type) {
     case 'text':
-      return { type, fields: EXACT_FORM };
+      return { ...WORDS_FORM, fields: EXACT_FORM };
     case 'number':
       return { type: 'double' };
     case 'geo':
@@ -60,7 +117,7 @@ const mappingFor = (declaration: FieldDeclaration) => {
     case 'labelled':
       return {
         type: 'nested',
-        properties: { value: EXACT_FORM.exact, label: { ...EXACT_FORM.exact, fields: { text: { type: 'text' } } } },
+        properties: { value: EXACT_FORM.exact, label: { ...EXACT_FORM.exact, fields: { text: WORDS_FORM } } },
       };
     default:
       return { type };
@@ -349,7 +406,7 @@ export const OpenSearchBackend = <const Fields extends FieldDeclarations>({
       if (!exists) {
         await client.indices.create({
           index: indexName,
-          body: { mappings: { dynamic: 'strict', properties }, ...(indexSettings && { settings: indexSettings }) },
+          body: { mappings: { dynamic: 'strict', properties }, settings: settingsWith(indexSettings) },
         });
 
         return;
