@@ -1,3 +1,17 @@
+## [6.0.0](https://github.com/crate-works/arocapi/compare/v5.1.0...v6.0.0) (2026-12-18)
+
+### ⚠ BREAKING CHANGES
+
+* OpenSearchBackend's text fields use a new analyser, so createIndex() throws on
+  an index created by an earlier version. Delete the index, recreate it with createIndex() and
+  index every document again. PostgresBackend users must index every document again for stored
+  documents to be split.
+
+### Bug Fixes
+
+* find words joined by punctuation, such as `Mary` in `Interview with Mary.mp3` ([#174](https://github.com/crate-works/arocapi/issues/174)) ([970b107](https://github.com/crate-works/arocapi/commit/970b10765963cd70b23f98f8c92822c22108d242))
+* throw from createIndex() on an existing index whose arocapi_ analysis settings differ ([#176](https://github.com/crate-works/arocapi/issues/176)) ([c40177d](https://github.com/crate-works/arocapi/commit/c40177ddc403b9b0823e91d0b903f5dac8b7ccae))
+
 ## [5.1.0](https://github.com/crate-works/arocapi/compare/v5.0.0...v5.1.0) (2026-12-04)
 
 ### Features
